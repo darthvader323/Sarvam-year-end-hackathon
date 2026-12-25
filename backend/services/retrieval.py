@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from core.config import Settings
+from core.logging import get_logger
+from repositories.base import DataRepository
+from services.mayura import MayuraService, detect_language_simple
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class RetrievalCandidate:
+    memory_id: str
+    recording_id: str | None
+    transcript_id: str | None
+    title: str
+    summary: str
+    excerpt: str
+    language: str
+    start_seconds: float | None
+    end_seconds: float | None
+    score: float
+
+
+@dataclass
+class RetrievalResult:
+    query_language: str
+    translated_query: str | None
+    candidates: list[RetrievalCandidate] = field(default_factory=list)
+
+
+class RetrievalService:
+    """Cross-language hybrid memory retrieval (FTS + trigram) with relevance threshold."""
+
+    def __init__(
+        self,
+        repo: DataRepository,
+        mayura: MayuraService,
+        settings: Settings,
+    ) -> None:
+        self.repo = repo
+        self.mayura = mayura
+        self.settings = settings
+
+    def retrieve(
+        self,
+        *,
+        profile_id: str,
+        query: str,
+        profile_language: str = "hi-IN",
+        verified_only: bool = True,
+    ) -> RetrievalResult:
+        query_lang = detect_language_simple(query, default=profile_language)
+        search_queries = [query]
+        translated_query: str | None = None
+
+        # Cross-language retrieval: translate query into archive language when different
+        if query_lang != profile_language and self.settings.sarvam_configured:
+            try:
+                tr = self.mayura.translate(
+                    query,
+                    source_language_code=query_lang,
+                    target_language_code=profile_language,
+                )
+                if tr.translated_text and tr.translated_text.strip() != query.strip():
+                    translated_query = tr.translated_text.strip()
+                    search_queries.append(translated_query)
+            except Exception as exc:
+                logger.warning(
+                    "Query translation fallback triggered",
+                    extra={"structured": {"exception_type": type(exc).__name__}},
+                )
+
+        best_by_memory: dict[str, dict[str, Any]] = {}
+        for sq in search_queries:
+            hits = self.repo.search_memory_chunks(
+                profile_id=profile_id,
+                query=sq,
+                limit=self.settings.retrieval_top_k * 2,
+                verified_only=verified_only,
+            )
+            for hit in hits:
+                score = float(hit.get("score") or 0.0)
+                if score < self.settings.retrieval_min_score:
+                    continue
+                mid = hit["memory_id"]
+                existing = best_by_memory.get(mid)
+                if existing is None or score > float(existing.get("score") or 0.0):
+                    best_by_memory[mid] = hit
+
+        sorted_hits = sorted(
+            best_by_memory.values(),
+            key=lambda x: float(x.get("score") or 0.0),
+            reverse=True,
+        )[: self.settings.retrieval_top_k]
+
+        candidates: list[RetrievalCandidate] = []
+        for hit in sorted_hits:
+            memory = self.repo.get_memory(hit["memory_id"])
+            if not memory:
+                continue
+            # Defense-in-depth: never return unreviewed or rejected memories for AI answers
+            if verified_only and memory.get("verification_status") != "verified":
+                continue
+            candidates.append(
+                RetrievalCandidate(
+                    memory_id=memory["memory_id"],
+                    recording_id=memory.get("source_recording_id"),
+                    transcript_id=hit.get("transcript_id") or memory.get("source_transcript_id"),
+                    title=memory.get("title") or "",
+                    summary=memory.get("summary") or "",
+                    excerpt=str(hit.get("text") or "")[:600],
+                    language=memory.get("language") or profile_language,
+                    start_seconds=hit.get("start_seconds"),
+                    end_seconds=hit.get("end_seconds"),
+                    score=round(float(hit.get("score") or 0.0), 4),
+                )
+            )
+
+        return RetrievalResult(
+            query_language=query_lang,
+            translated_query=translated_query,
+            candidates=candidates,
+        )
