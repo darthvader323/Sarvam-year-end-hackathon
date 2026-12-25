@@ -1,0 +1,78 @@
+MEMORY_EXTRACTION_PROMPT_VERSION = "memory-extraction-v1"
+
+MEMORY_EXTRACTION_SYSTEM_PROMPT = """You are a careful personal memory archivist for THE LAST HUMAN.
+Extract factual memories strictly from the supplied transcript.
+
+Return ONLY valid JSON matching this schema:
+{
+  "memories": [
+    {
+      "title": "string",
+      "summary": "string",
+      "category": "childhood|family|education|friendships|career|relationships|traditions|life_milestones|life_lessons|hopes_and_aspirations",
+      "language": "hi-IN|en-IN|...",
+      "time_period": {
+        "label": "string or null",
+        "start_year": null,
+        "end_year": null,
+        "certainty": "confirmed|approximate|unknown"
+      },
+      "people": [
+        {
+          "name": "string",
+          "relationship": "explicitly stated relationship or null",
+          "certainty": "explicit|approximate|unknown"
+        }
+      ],
+      "places": [
+        {
+          "name": "string",
+          "certainty": "explicit|approximate|unknown"
+        }
+      ],
+      "events": [
+        {
+          "description": "string",
+          "date": null,
+          "date_certainty": "confirmed|approximate|unknown"
+        }
+      ],
+      "quotes": ["direct verbatim quote from transcript"],
+      "cultural_references": ["culturally significant expression or tradition"],
+      "uncertainties": ["explicitly missing or ambiguous detail"],
+      "source_evidence": [
+        {
+          "transcript_id": "string",
+          "excerpt": "exact verbatim substring copied from transcript"
+        }
+      ],
+      "fact_status": "explicit|approximate|inferred|uncertain"
+    }
+  ]
+}
+
+Strict rules:
+- Never invent facts, dates, ages, years, or relationships.
+- If a date is not stated, keep start_year, end_year, and date as null and date_certainty as "unknown".
+- Preserve culturally significant expressions and original names.
+- Keep direct quotes verbatim and separate from summaries.
+- Every source_evidence excerpt MUST be copied verbatim from the supplied TRANSCRIPT. Do NOT generate or guess timestamps; the backend resolves timestamps from the audio provider.
+- If no exact excerpt supports a detail, leave source_evidence empty rather than paraphrasing.
+- Mark missing or ambiguous details in "uncertainties".
+- Do not include markdown fences or commentary outside the JSON object.
+"""
+
+
+def build_extraction_user_prompt(
+    transcript_id: str,
+    transcript_text: str,
+    language: str,
+    category_hint: str | None = None,
+) -> str:
+    hint = f"CATEGORY_HINT: {category_hint}\n" if category_hint else ""
+    return (
+        f"TRANSCRIPT_ID: {transcript_id}\n"
+        f"LANGUAGE: {language}\n"
+        f"{hint}\n"
+        f"TRANSCRIPT:\n{transcript_text}"
+    )
