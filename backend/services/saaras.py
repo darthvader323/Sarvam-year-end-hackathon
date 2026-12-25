@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -11,10 +12,14 @@ import httpx
 from core.config import Settings
 from core.errors import ServiceUnavailableError, UpstreamProviderError
 from core.logging import get_logger
+from services.audio import split_wav, to_wav, wav_duration_seconds
 
 logger = get_logger(__name__)
 
 _SUPPORTED_MODES = frozenset({"transcribe", "verbatim", "codemix", "translate", "translit"})
+_TIMESTAMP_MODES = _SUPPORTED_MODES - {"translate"}
+# The synchronous speech-to-text endpoint accepts at most 30 seconds per request.
+_MAX_REQUEST_SECONDS = 29.0
 
 
 @dataclass
@@ -47,6 +52,49 @@ class SaarasService:
         language_code: str = "unknown",
         keyterms: list[str] | None = None,
     ) -> TranscriptionResult:
+        """Transcribe audio of any length, splitting long recordings into several requests."""
+        options: dict[str, Any] = {"mode": mode, "language_code": language_code, "keyterms": keyterms}
+        is_wav = audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE"
+        wav = None
+        if self.settings.sarvam_configured:
+            wav = audio_bytes if is_wav else to_wav(audio_bytes)
+        duration = wav_duration_seconds(wav) if wav else None
+        if duration is None or duration <= _MAX_REQUEST_SECONDS:
+            return self._transcribe_one(audio_bytes, filename=filename, mime_type=mime_type, **options)
+
+        results: list[TranscriptionResult] = []
+        segments: list[dict[str, Any]] = []
+        for index, (offset, piece) in enumerate(split_wav(wav, max_seconds=_MAX_REQUEST_SECONDS)):
+            part = self._transcribe_one(
+                piece, filename=f"part-{index}.wav", mime_type="audio/wav", **options
+            )
+            results.append(part)
+            for seg in part.segments:
+                for key in ("start_seconds", "end_seconds"):
+                    if seg[key] is not None:
+                        seg[key] = round(seg[key] + offset, 2)
+                segments.append(seg)
+        first = results[0]
+        return TranscriptionResult(
+            language=first.language,
+            verbatim_transcript=" ".join(r.verbatim_transcript for r in results if r.verbatim_transcript),
+            mode=first.mode,
+            segments=segments,
+            request_id=first.request_id,
+            model=first.model,
+            warnings=[w for r in results for w in r.warnings],
+        )
+
+    def _transcribe_one(
+        self,
+        audio_bytes: bytes,
+        *,
+        filename: str = "recording.webm",
+        mime_type: str = "audio/webm",
+        mode: str = "transcribe",
+        language_code: str = "unknown",
+        keyterms: list[str] | None = None,
+    ) -> TranscriptionResult:
         if not self.settings.sarvam_configured:
             raise ServiceUnavailableError(
                 code="SARVAM_NOT_CONFIGURED",
@@ -64,7 +112,9 @@ class SaarasService:
         if language_code and language_code != "unknown":
             data["language_code"] = language_code
         if keyterms:
-            data["keyterms"] = ",".join(keyterms[:50])
+            data["keyterms"] = json.dumps(keyterms[:50], ensure_ascii=False)
+        if effective_mode in _TIMESTAMP_MODES:
+            data["timestamp_granularity"] = "word"
 
         last_exc: Exception | None = None
         for attempt in range(self.settings.sarvam_max_retries + 1):
@@ -112,6 +162,12 @@ class SaarasService:
                 # Map only real timestamps returned by provider — never fabricate them.
                 segments: list[dict[str, Any]] = []
                 raw_ts = body.get("timestamps") or {}
+                if isinstance(body.get("words"), list) and body["words"]:
+                    raw_ts = {
+                        "words": [w.get("text", "") for w in body["words"]],
+                        "start_time_seconds": [w.get("start") for w in body["words"]],
+                        "end_time_seconds": [w.get("end") for w in body["words"]],
+                    }
                 if isinstance(raw_ts, dict) and raw_ts.get("words"):
                     words = raw_ts.get("words") or []
                     starts = raw_ts.get("start_time_seconds") or []

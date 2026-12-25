@@ -173,7 +173,7 @@ def test_voice_and_narration_idempotency_create_no_orphans(test_env):
     client = test_env["client"]
     repo = test_env["repo"]
     pid = create_profile_with_consent(client, "user-1", voice_consent=True)
-    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=4.0)
+    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=6.0)
 
     # Issue #31: duplicate voice create with Idempotency-Key creates only 1 voice profile
     r1 = client.post(
@@ -265,7 +265,7 @@ def test_deletion_revokes_derived_voice_and_aborts_on_storage_failure(test_env):
     repo = test_env["repo"]
     storage = test_env["storage"]
     pid = create_profile_with_consent(client, "user-1", voice_consent=True)
-    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=4.0)
+    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=6.0)
 
     vp_resp = client.post(
         "/api/v1/voices/create",
@@ -404,7 +404,7 @@ def test_lease_heartbeat_marks_lost_when_renewal_errors_exceed_expiry(test_env):
     # Also verify idempotent voice cloning handler skips duplicate provider call
     client = test_env["client"]
     pid = create_profile_with_consent(client, "user-1", voice_consent=True)
-    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=4.0)
+    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=6.0)
     vp = client.post(
         "/api/v1/voices/create",
         headers=auth_headers("user-1"),
@@ -436,7 +436,7 @@ def test_in_flight_voice_and_narration_operations_are_exclusively_claimed_and_fe
     repo = test_env["repo"]
     runner = client.app.state.container.job_runner
     pid = create_profile_with_consent(client, "user-1", voice_consent=True)
-    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=4.0)
+    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=6.0)
 
     # 1. Voice cloning: while op-A holds operation_id, a second concurrent worker CANNOT call create_voice
     vp = repo.create_voice_profile(
@@ -506,7 +506,7 @@ def test_expired_resource_operations_reclaim_reconcile_and_reuse_stable_key(test
     settings = test_env["settings"]
     runner = client.app.state.container.job_runner
     pid = create_profile_with_consent(client, "user-1", voice_consent=True)
-    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=4.0)
+    rec_id = upload_test_recording(test_env, pid, "user-1", recording_type="voice_sample", duration=6.0)
     expired_iso = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
 
     # 1. Expired voice operation reclaims, reconciles existing remote voice, and fences old op-A

@@ -203,7 +203,7 @@ def register_job_handlers(
             # On reclaim, reconcile whether the crashed execution already created the voice remotely
             if was_reclaimed and hasattr(voice_cloning, "find_voice_by_name"):
                 created_voice_id = voice_cloning.find_voice_by_name(
-                    name=vp["display_name"],
+                    name=f"tlh-{vid}",
                     language=vp.get("language") or "hi-IN",
                 )
 
@@ -215,7 +215,8 @@ def register_job_handlers(
                 ext = extension_for_mime(rec.get("mime_type") or "audio/wav")
                 created = voice_cloning.create_voice(
                     audio_bytes,
-                    name=vp["display_name"],
+                    # Unique per profile, so crash recovery can never match someone else's voice.
+                    name=f"tlh-{vid}",
                     language=vp.get("language") or "hi-IN",
                     filename=f"{rec['recording_id']}.{ext}",
                     mime_type=rec.get("mime_type") or "audio/wav",
@@ -399,7 +400,7 @@ def register_job_handlers(
                     )
                 res_clone = voice_cloning.synthesize(
                     voice_id=vp["sarvam_voice_id"],
-                    text=nar["text"][:500],
+                    text=nar["text"],
                     language=nar["language"],
                     idempotency_key=stable_idem_key,
                 )

@@ -100,7 +100,6 @@ class MayuraService:
             "source_language_code": source_language_code,
             "target_language_code": target_language_code,
             "model": self.settings.sarvam_mayura_model,
-            "enable_preprocessing": True,
         }
 
         last_exc: Exception | None = None

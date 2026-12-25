@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import base64
-import io
 import re
 import time
-import wave
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,6 +12,7 @@ from core.config import Settings
 from core.errors import BadRequestError, ServiceUnavailableError, UpstreamProviderError
 from core.logging import get_logger
 from models.enums import SUPPORTED_BULBUL_EMOTION_TAGS
+from services.audio import concat_wav
 
 logger = get_logger(__name__)
 
@@ -66,7 +65,11 @@ def split_text_for_bulbul(text: str, max_chars: int = 500) -> list[str]:
                 else:
                     if part:
                         chunks.append(part)
-                    part = w[:max_chars]
+                    # A single word longer than the limit is split, never truncated.
+                    while len(w) > max_chars:
+                        chunks.append(w[:max_chars])
+                        w = w[max_chars:]
+                    part = w
             if part:
                 chunks.append(part)
             continue
@@ -82,29 +85,6 @@ def split_text_for_bulbul(text: str, max_chars: int = 500) -> list[str]:
     if current:
         chunks.append(current)
     return chunks
-
-
-def _concat_wav_segments(segments: list[bytes]) -> bytes:
-    if len(segments) == 1:
-        return segments[0]
-    try:
-        output = io.BytesIO()
-        params = None
-        frames: list[bytes] = []
-        for raw in segments:
-            with wave.open(io.BytesIO(raw), "rb") as wf:
-                if params is None:
-                    params = wf.getparams()
-                frames.append(wf.readframes(wf.getnframes()))
-        if params is None:
-            return b"".join(segments)
-        with wave.open(output, "wb") as out_wf:
-            out_wf.setparams(params)
-            for chunk in frames:
-                out_wf.writeframes(chunk)
-        return output.getvalue()
-    except wave.Error:
-        return segments[0]
 
 
 @dataclass
@@ -165,7 +145,7 @@ class BulbulProService:
                 chunk_headers["Idempotency-Key"] = f"{idempotency_key}-{idx}"
             payload = {
                 "text": chunk,
-                "target_language_code": language_code,
+                "language_code": language_code,
                 "model": self.settings.sarvam_bulbul_model,
                 "speaker": effective_speaker,
             }
@@ -260,7 +240,7 @@ class BulbulProService:
             },
         )
         return BulbulNarrationResult(
-            audio_bytes=_concat_wav_segments(audio_parts),
+            audio_bytes=concat_wav(audio_parts),
             content_type="audio/wav",
             model=self.settings.sarvam_bulbul_model,
             speaker=effective_speaker,
