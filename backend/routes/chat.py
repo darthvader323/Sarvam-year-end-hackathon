@@ -1,0 +1,122 @@
+from fastapi import APIRouter, Depends, Query, Response, status
+
+from core.deps import AppContainer, get_container, require_profile_access
+from core.errors import NotFoundError
+from core.responses import ok, paginated
+from core.security import AuthenticatedUser, get_current_user
+from models.enums import FamilyRole
+from schemas.chat import ChatMessageRequest, ConversationCreateRequest
+
+router = APIRouter(prefix="/chat", tags=["Conversations"])
+
+
+def _get_authorized_conversation(
+    container: AppContainer,
+    conversation_id: str,
+    user: AuthenticatedUser,
+    minimum_role: FamilyRole = FamilyRole.VIEWER,
+) -> tuple[dict, dict]:
+    conv = container.repo.get_conversation(conversation_id)
+    if not conv:
+        raise NotFoundError(
+            "CONVERSATION_NOT_FOUND",
+            "The requested conversation could not be found.",
+        )
+    profile = require_profile_access(container, conv["profile_id"], user, minimum_role)
+    return conv, profile
+
+
+@router.post("/{profile_id}/conversations", status_code=status.HTTP_201_CREATED)
+def create_conversation(
+    profile_id: str,
+    body: ConversationCreateRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    conv = container.repo.create_conversation(
+        {
+            "profile_id": profile_id,
+            "title": body.title,
+            "response_language": body.response_language,
+            "created_by": user.user_id,
+        }
+    )
+    return ok(
+        {
+            "conversation_id": conv["conversation_id"],
+            "profile_id": conv["profile_id"],
+            "title": conv.get("title"),
+            "response_language": conv["response_language"],
+            "created_at": conv["created_at"],
+        }
+    )
+
+
+@router.get("/{profile_id}/conversations")
+def list_conversations(
+    profile_id: str,
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=20, ge=1, le=100),
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    items, total = container.repo.list_conversations_for_profile(
+        profile_id, page=page, limit=limit
+    )
+    return paginated(items, page=page, limit=limit, total=total)
+
+
+@router.get("/conversations/{conversation_id}")
+def get_conversation(
+    conversation_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    conv, _ = _get_authorized_conversation(container, conversation_id, user, FamilyRole.VIEWER)
+    messages = container.repo.list_messages_for_conversation(conversation_id)
+    enriched = []
+    for m in messages:
+        sources = (
+            container.repo.list_sources_for_message(m["message_id"])
+            if m["role"] == "assistant"
+            else []
+        )
+        enriched.append({**m, "sources": sources})
+    return ok({**conv, "messages": enriched})
+
+
+@router.post("/conversations/{conversation_id}/messages")
+def send_message(
+    conversation_id: str,
+    body: ChatMessageRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    conv, profile = _get_authorized_conversation(
+        container, conversation_id, user, FamilyRole.VIEWER
+    )
+    result = container.chat.answer_question(
+        conversation=conv,
+        profile=profile,
+        question=body.message,
+        response_language=body.response_language,
+        generate_audio=body.generate_audio,
+        actor_user_id=user.user_id,
+        voice_mode=body.voice_mode,
+        voice_profile_id=body.voice_profile_id,
+        speaker=body.speaker,
+    )
+    return ok(result)
+
+
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_conversation(
+    conversation_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    _get_authorized_conversation(container, conversation_id, user, FamilyRole.EDITOR)
+    container.repo.delete_conversation(conversation_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
