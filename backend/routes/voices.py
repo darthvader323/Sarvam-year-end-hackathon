@@ -101,10 +101,10 @@ def create_voice_profile(
             "Voice sample recording must be uploaded and in a valid active state.",
         )
     duration = rec.get("duration_seconds")
-    if duration is None or duration < 3 or duration > 60:
+    if duration is None or duration < 5 or duration > 60:
         raise BadRequestError(
             "INVALID_VOICE_SAMPLE_DURATION",
-            "Verified voice sample duration between 3 and 60 seconds is required (10–15 seconds recommended).",
+            "Verified voice sample duration between 5 and 60 seconds is required (10–15 seconds recommended).",
         )
 
     # Pre-check idempotency BEFORE creating a voice_profile row to avoid orphan records

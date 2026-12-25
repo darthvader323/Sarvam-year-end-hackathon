@@ -10,8 +10,17 @@ import httpx
 from core.config import Settings
 from core.errors import ServiceUnavailableError, UpstreamProviderError
 from core.logging import get_logger
+from services.audio import concat_wav, to_wav
+from services.bulbul_pro import split_text_for_bulbul
 
 logger = get_logger(__name__)
+
+# Longest text the clone endpoint accepts in one REST request.
+_MAX_CLONE_CHARS = 1000
+# Formats the create-voice endpoint documents; anything else (e.g. browser webm) is converted.
+_REFERENCE_MIME_TYPES = frozenset(
+    {"audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg", "audio/mp3", "audio/flac", "audio/aac"}
+)
 
 
 @dataclass
@@ -54,6 +63,14 @@ class VoiceCloningService:
         headers = {"api-subscription-key": self.settings.sarvam_api_key}
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
+        if mime_type.split(";", 1)[0].strip().lower() not in _REFERENCE_MIME_TYPES:
+            converted = to_wav(audio_bytes, sample_rate=24000)
+            if converted is None:
+                raise UpstreamProviderError(
+                    code="VOICE_SAMPLE_CONVERSION_FAILED",
+                    message="Could not convert the voice sample to a supported audio format.",
+                )
+            audio_bytes, filename, mime_type = converted, "voice_sample.wav", "audio/wav"
         files = {"file": (filename, io.BytesIO(audio_bytes), mime_type)}
         data = {"name": name, "language": language}
 
@@ -109,6 +126,31 @@ class VoiceCloningService:
         language: str = "hi-IN",
         idempotency_key: str | None = None,
     ) -> VoiceSynthesisResult:
+        """Speak the whole text, splitting it at sentence boundaries when it is long."""
+        chunks = split_text_for_bulbul(text, max_chars=_MAX_CLONE_CHARS) or [text]
+        parts = [
+            self._synthesize_one(
+                voice_id=voice_id,
+                text=chunk,
+                language=language,
+                idempotency_key=f"{idempotency_key}-{idx}" if idempotency_key else None,
+            )
+            for idx, chunk in enumerate(chunks)
+        ]
+        return VoiceSynthesisResult(
+            audio_bytes=concat_wav([p.audio_bytes for p in parts]),
+            content_type="audio/wav",
+            request_id=parts[0].request_id,
+        )
+
+    def _synthesize_one(
+        self,
+        *,
+        voice_id: str,
+        text: str,
+        language: str = "hi-IN",
+        idempotency_key: str | None = None,
+    ) -> VoiceSynthesisResult:
         if not self.settings.sarvam_configured:
             raise ServiceUnavailableError(
                 code="SARVAM_NOT_CONFIGURED",
@@ -117,10 +159,7 @@ class VoiceCloningService:
 
         base_url = self.settings.sarvam_api_base_url.rstrip("/")
         url = f"{base_url}/voices/clone"
-        headers = {
-            "api-subscription-key": self.settings.sarvam_api_key,
-            "Content-Type": "application/json",
-        }
+        headers = {"api-subscription-key": self.settings.sarvam_api_key}
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         payload = {
@@ -132,7 +171,10 @@ class VoiceCloningService:
         start = time.perf_counter()
         try:
             with httpx.Client(timeout=self.settings.sarvam_timeout_seconds) as client:
-                resp = client.post(url, headers=headers, json=payload)
+                # The endpoint takes multipart/form-data; (None, value) sends a plain form field.
+                resp = client.post(
+                    url, headers=headers, files={k: (None, v) for k, v in payload.items()}
+                )
             latency_ms = round((time.perf_counter() - start) * 1000, 2)
             if resp.status_code >= 400:
                 logger.warning(
@@ -206,7 +248,7 @@ class VoiceCloningService:
         if not self.settings.sarvam_configured:
             return "provider_not_configured"
         base_url = self.settings.sarvam_api_base_url.rstrip("/")
-        url = f"{base_url}/voices/{voice_id}"
+        url = f"{base_url}/voices/delete/{voice_id}"
         headers = {"api-subscription-key": self.settings.sarvam_api_key}
         try:
             with httpx.Client(timeout=20.0) as client:

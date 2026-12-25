@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from core.config import Settings
-from core.errors import BadRequestError, ForbiddenError
+from core.errors import BadRequestError, ForbiddenError, ServiceUnavailableError, UpstreamProviderError
 from core.logging import get_logger
 from models.enums import AnswerStatus, ConsentType, SpeakerType, VoiceProfileStatus
 from prompts.grounded_chat import (
@@ -168,15 +168,22 @@ class GroundedChatService:
         audio_ref: dict[str, Any] | None = None
         narration_id: str | None = None
         if generate_audio and answer_text:
-            audio_ref, narration_id = self._maybe_generate_audio(
-                profile_id=profile_id,
-                text=answer_text,
-                language=response_language,
-                actor_user_id=actor_user_id,
-                voice_mode=voice_mode,
-                voice_profile_id=voice_profile_id,
-                speaker=speaker,
-            )
+            try:
+                audio_ref, narration_id = self._maybe_generate_audio(
+                    profile_id=profile_id,
+                    text=answer_text,
+                    language=response_language,
+                    actor_user_id=actor_user_id,
+                    voice_mode=voice_mode,
+                    voice_profile_id=voice_profile_id,
+                    speaker=speaker,
+                )
+            except (UpstreamProviderError, ServiceUnavailableError) as exc:
+                # Speech is optional: still return the written answer if it fails.
+                logger.warning(
+                    "Answer audio generation failed",
+                    extra={"structured": {"exception_type": type(exc).__name__}},
+                )
 
         assistant_msg = self.repo.create_message(
             {
@@ -274,7 +281,7 @@ class GroundedChatService:
                 )
             synth = self.voice_cloning.synthesize(
                 voice_id=vp["sarvam_voice_id"],
-                text=text[:500],
+                text=text,
                 language=language,
             )
             audio_bytes = synth.audio_bytes

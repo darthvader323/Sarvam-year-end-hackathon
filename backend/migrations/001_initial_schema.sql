@@ -410,6 +410,7 @@ returns boolean
 language sql
 stable
 security definer
+set search_path = public
 as $$
   select exists (
     select 1
@@ -441,36 +442,52 @@ alter table public.jobs enable row level security;
 alter table public.audit_logs enable row level security;
 
 -- Read/write policies (backend uses service_role which bypasses RLS after explicit checks)
+drop policy if exists "profiles_select_member" on public.profiles;
 create policy "profiles_select_member" on public.profiles
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "family_members_select_own" on public.family_members;
 create policy "family_members_select_own" on public.family_members
   for select using (user_id = auth.uid() or public.has_profile_access(profile_id, array['owner']));
+drop policy if exists "consents_select_member" on public.consents;
 create policy "consents_select_member" on public.consents
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "interviews_select_member" on public.interviews;
 create policy "interviews_select_member" on public.interviews
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "recordings_select_member" on public.recordings;
 create policy "recordings_select_member" on public.recordings
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "transcripts_select_member" on public.transcripts;
 create policy "transcripts_select_member" on public.transcripts
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "memories_select_member" on public.memories;
 create policy "memories_select_member" on public.memories
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "memory_chunks_select_member" on public.memory_chunks;
 create policy "memory_chunks_select_member" on public.memory_chunks
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "entities_select_member" on public.entities;
 create policy "entities_select_member" on public.entities
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "events_select_member" on public.events;
 create policy "events_select_member" on public.events
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "conversations_select_member" on public.conversations;
 create policy "conversations_select_member" on public.conversations
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "messages_select_member" on public.messages;
 create policy "messages_select_member" on public.messages
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "voice_profiles_select_member" on public.voice_profiles;
 create policy "voice_profiles_select_member" on public.voice_profiles
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "narrations_select_member" on public.narrations;
 create policy "narrations_select_member" on public.narrations
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "jobs_select_member" on public.jobs;
 create policy "jobs_select_member" on public.jobs
   for select using (public.has_profile_access(profile_id));
+drop policy if exists "audit_logs_select_owner" on public.audit_logs;
 create policy "audit_logs_select_owner" on public.audit_logs
   for select using (public.has_profile_access(profile_id, array['owner']));
 
@@ -483,7 +500,9 @@ insert into storage.buckets (id, name, public)
 values ('generated-audio', 'generated-audio', false)
 on conflict (id) do update set public = false;
 
--- Hybrid FTS + pg_trgm search helper RPC (excludes unreviewed/rejected memories by default)
+-- Keyword + fuzzy search (excludes unreviewed/rejected memories by default).
+-- Words are split on whitespace and punctuation so Devanagari vowel signs stay attached.
+-- A passage needs only SOME of the question's words; question words and fillers are ignored.
 create or replace function public.search_memory_chunks(
   p_profile_id uuid,
   p_query text,
@@ -503,28 +522,41 @@ returns table (
 )
 language sql
 stable
+set search_path = public, extensions
 as $$
+  with terms as (
+    select distinct word
+    from regexp_split_to_table(lower(p_query), '[[:space:].,!?;:"''()।॥-]+') as word
+    where word <> ''
+      and word <> all (string_to_array(
+        'a an the is are am was were be been did do does have has had you your i me my we our he him his she her they them their it its '
+        'of in on at to for from with about and or but what when where who whom why how which tell can could would '
+        'क्या कब कहाँ कहां कौन कैसे क्यों किस किसने आप आपका आपकी आपके आपने मैं मेरा मेरी मेरे वह वो वे उन उनका उनकी उनके उन्होंने '
+        'था थी थे है हैं हो का की के को में से पर और या तो ने भी हुआ हुई हुए कोई कुछ बारे बताइए बताओ', ' '))
+  ),
+  scored as (
+    select
+      mc.chunk_id, mc.memory_id, mc.recording_id, mc.transcript_id,
+      mc.text, mc.language, mc.start_seconds, mc.end_seconds,
+      coalesce((
+        select count(*) filter (
+          where t.word = any (regexp_split_to_array(lower(mc.text), '[[:space:].,!?;:"''()।॥-]+'))
+        )::double precision / nullif(count(*), 0)
+        from terms t
+      ), 0) as overlap,
+      word_similarity(lower(p_query), lower(mc.text))::double precision as fuzzy
+    from public.memory_chunks mc
+    join public.memories m on m.memory_id = mc.memory_id
+    where mc.profile_id = p_profile_id
+      and (not p_verified_only or m.verification_status = 'verified')
+  )
   select
-    mc.chunk_id,
-    mc.memory_id,
-    mc.recording_id,
-    mc.transcript_id,
-    mc.text,
-    mc.language,
-    mc.start_seconds,
-    mc.end_seconds,
-    (
-      ts_rank(mc.search_vector, plainto_tsquery('simple', p_query)) * 0.65
-      + similarity(mc.text, p_query) * 0.35
-    )::double precision as score
-  from public.memory_chunks mc
-  join public.memories m on m.memory_id = mc.memory_id
-  where mc.profile_id = p_profile_id
-    and (not p_verified_only or m.verification_status = 'verified')
-    and (
-      mc.search_vector @@ plainto_tsquery('simple', p_query)
-      or similarity(mc.text, p_query) > 0.1
-    )
+    s.chunk_id, s.memory_id, s.recording_id, s.transcript_id,
+    s.text, s.language, s.start_seconds, s.end_seconds,
+    s.overlap * 0.75 + s.fuzzy * 0.25 as score
+  from scored s
+  -- Fuzzy similarity alone must be strong, or unrelated passages would count as evidence.
+  where s.overlap > 0 or s.fuzzy >= 0.6
   order by score desc
   limit p_limit;
 $$;
@@ -541,6 +573,7 @@ create or replace function public.create_profile_with_owner(
 returns public.profiles
 language plpgsql
 security definer
+set search_path = public
 as $$
 declare
   v_profile public.profiles;
@@ -559,3 +592,19 @@ begin
   return v_profile;
 end;
 $$;
+
+-- Postgres lets everyone execute new functions, and Supabase exposes them over the public API.
+-- Only the backend may create profiles or search memories directly.
+revoke execute on function public.create_profile_with_owner(text, text, text, date, text, uuid)
+  from public, anon, authenticated;
+grant execute on function public.create_profile_with_owner(text, text, text, date, text, uuid)
+  to service_role;
+revoke execute on function public.search_memory_chunks(uuid, text, integer, boolean)
+  from public, anon, authenticated;
+grant execute on function public.search_memory_chunks(uuid, text, integer, boolean)
+  to service_role;
+
+-- Newer Supabase projects do not grant table access to API roles automatically.
+-- Only the backend (service_role) reads and writes; the frontend goes through the API.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to service_role;
