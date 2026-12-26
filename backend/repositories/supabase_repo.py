@@ -188,6 +188,19 @@ class SupabaseRepository:
         )
         return int(res.count or 0)
 
+    def latest_recording_at(self, profile_id: str) -> str | None:
+        """When a story was last recorded. Voice samples are not stories."""
+        res = (
+            self.client.table("recordings")
+            .select("created_at")
+            .eq("profile_id", profile_id)
+            .neq("recording_type", "voice_sample")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0]["created_at"] if res.data else None
+
     # ---- Consents ----
     def record_consent(self, consent: dict[str, Any]) -> dict[str, Any]:
         now = _utc_now()

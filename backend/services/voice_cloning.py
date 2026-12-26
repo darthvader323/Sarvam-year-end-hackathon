@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import base64
 import io
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import httpx
@@ -10,7 +10,7 @@ import httpx
 from core.config import Settings
 from core.errors import ServiceUnavailableError, UpstreamProviderError
 from core.logging import get_logger
-from services.audio import concat_wav, to_wav
+from services.audio import PCM_RATE, concat_wav, pcm_to_wav, stream_audio, to_wav
 from services.bulbul_pro import split_text_for_bulbul
 
 logger = get_logger(__name__)
@@ -151,67 +151,57 @@ class VoiceCloningService:
         language: str = "hi-IN",
         idempotency_key: str | None = None,
     ) -> VoiceSynthesisResult:
+        def whole() -> bytes:
+            return b"".join(
+                self.stream(voice_id=voice_id, text=text, language=language, idempotency_key=idempotency_key)
+            )
+
+        try:
+            pcm = whole()
+        except UpstreamProviderError:
+            pcm = whole()  # The provider sometimes drops a stream part way.
+        if not pcm:
+            raise UpstreamProviderError(code="VOICE_CLONE_EMPTY_AUDIO", message="Voice provider returned empty audio.")
+        return VoiceSynthesisResult(audio_bytes=pcm_to_wav(pcm), content_type="audio/wav")
+
+    def stream(
+        self,
+        *,
+        voice_id: str,
+        text: str,
+        language: str = "hi-IN",
+        idempotency_key: str | None = None,
+    ) -> Iterator[bytes]:
+        """Speech as it is made: 16-bit mono PCM at PCM_RATE.
+
+        The streaming endpoint answers in seconds; the plain one was taking over half a minute.
+        """
         if not self.settings.sarvam_configured:
             raise ServiceUnavailableError(
                 code="SARVAM_NOT_CONFIGURED",
                 message="Voice cloning service is not configured.",
             )
-
-        base_url = self.settings.sarvam_api_base_url.rstrip("/")
-        url = f"{base_url}/voices/clone"
+        url = f"{self.settings.sarvam_api_base_url.rstrip('/')}/voices/clone/stream"
         headers = {"api-subscription-key": self.settings.sarvam_api_key}
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
-        payload = {
-            "voice_id": voice_id,
-            "text": text,
-            "language_code": language,
-        }
-
-        start = time.perf_counter()
-        try:
-            with httpx.Client(timeout=self.settings.sarvam_timeout_seconds) as client:
-                # The endpoint takes multipart/form-data; (None, value) sends a plain form field.
-                resp = client.post(
-                    url, headers=headers, files={k: (None, v) for k, v in payload.items()}
-                )
-            latency_ms = round((time.perf_counter() - start) * 1000, 2)
-            if resp.status_code >= 400:
-                logger.warning(
-                    "Voice cloning synthesis failed",
-                    extra={"structured": {"status_code": resp.status_code, "latency_ms": latency_ms}},
-                )
-                raise UpstreamProviderError(
-                    code="VOICE_CLONE_SYNTH_FAILED",
-                    message="Could not synthesize speech in the cloned voice.",
-                )
-            body = resp.json()
-            audio_b64 = (
-                body.get("audio_b64")
-                or body.get("audio")
-                or ((body.get("audios") or [None])[0])
+        for part in split_text_for_bulbul(text, max_chars=_MAX_CLONE_CHARS) or [text]:
+            fields = {
+                "voice_id": voice_id,
+                "text": part,
+                "language_code": language,
+                "output_audio_codec": "linear16",
+                "speech_sample_rate": str(PCM_RATE),
+            }
+            yield from stream_audio(
+                url,
+                timeout=self.settings.sarvam_timeout_seconds,
+                error_code="VOICE_CLONE_SYNTH_FAILED",
+                message="Could not synthesize speech in the cloned voice.",
+                headers=headers,
+                # (None, value) sends a plain multipart form field.
+                files={k: (None, val) for k, val in fields.items()},
             )
-            if not audio_b64:
-                raise UpstreamProviderError(
-                    code="VOICE_CLONE_EMPTY_AUDIO",
-                    message="Voice provider returned empty audio.",
-                )
-            return VoiceSynthesisResult(
-                audio_bytes=base64.b64decode(audio_b64),
-                content_type="audio/wav",
-                request_id=body.get("request_id") or resp.headers.get("x-request-id"),
-            )
-        except UpstreamProviderError:
-            raise
-        except Exception as exc:
-            logger.error(
-                "Voice cloning synthesis unexpected failure",
-                extra={"structured": {"exception_type": type(exc).__name__}},
-            )
-            raise UpstreamProviderError(
-                code="VOICE_CLONE_ERROR",
-                message="Voice synthesis failed unexpectedly.",
-            ) from exc
 
     def find_voice_by_name(self, *, name: str, language: str | None = None) -> str | None:
         """Best-effort reconciliation lookup to detect if a crashed create_voice call succeeded."""

@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import re
+import time
+import uuid
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+
 from typing import Any
 
 from core.config import Settings
-from core.errors import BadRequestError, ForbiddenError, ServiceUnavailableError, UpstreamProviderError
+from core.errors import BadRequestError, ForbiddenError, NotFoundError, ServiceUnavailableError, UpstreamProviderError
 from core.logging import get_logger
 from models.enums import AnswerStatus, ConsentType, SpeakerType, VoiceProfileStatus
+from prompts.companion import COMPANION_SYSTEM_PROMPT
 from prompts.grounded_chat import (
     GROUNDED_CHAT_PROMPT_VERSION,
     GROUNDED_CHAT_SYSTEM_PROMPT,
@@ -14,12 +21,28 @@ from prompts.grounded_chat import (
 from repositories.base import DataRepository
 from schemas.chat import GroundedLLMOutput
 from services.bulbul_pro import BulbulProService
-from services.retrieval import RetrievalService
-from services.sarvam_llm import SarvamLLMService
+from services.retrieval import RetrievalService, _memory_details
+from services.sarvam_llm import SarvamLLMService, parse_json_object
 from services.storage import StorageService
 from services.voice_cloning import VoiceCloningService
 
 logger = get_logger(__name__)
+
+# Database reads are network round trips; a reply does them side by side.
+_reads = ThreadPoolExecutor(max_workers=8, thread_name_prefix="companion")
+_SPEECH_LIVES_SECONDS = 300
+_voices = ThreadPoolExecutor(max_workers=8, thread_name_prefix="speech")
+
+
+def _sentences(text: str) -> list[str]:
+    """Sentences to voice side by side; very short ones stay with the one before."""
+    parts: list[str] = []
+    for part in re.split(r"(?<=[.?!\u0964\u0965])\s+", text.strip()):
+        if parts and (len(part) < 25 or len(parts[-1]) < 25):
+            parts[-1] += " " + part
+        else:
+            parts.append(part)
+    return parts
 
 _INSUFFICIENT_MESSAGES = {
     "hi": "मुझे अभी तक इस सवाल से जुड़ी कोई रिकॉर्ड की गई याद नहीं मिली। क्या आप इसे अगले इंटरव्यू में रिकॉर्ड करना चाहेंगे?",
@@ -29,6 +52,18 @@ _INSUFFICIENT_MESSAGES = {
 
 def _insufficient_reply(language: str) -> str:
     return _INSUFFICIENT_MESSAGES["hi"] if language.lower().startswith("hi") else _INSUFFICIENT_MESSAGES["en"]
+
+
+_FOLLOW_UP = re.compile(
+    r"^\W*(and|then|so|but|why|how come|tell me more|what else|what happened (next|then|after)|"
+    r"और|फिर|तो|क्यों|उसके बाद|आगे|और बताइए)(?=\s|\W*$)",
+    re.IGNORECASE,
+)
+
+
+def _is_follow_up(question: str) -> bool:
+    """A short question that only makes sense after the one before it."""
+    return len(question.split()) <= 8 and bool(_FOLLOW_UP.search(question.strip()))
 
 
 class GroundedChatService:
@@ -51,6 +86,8 @@ class GroundedChatService:
         self.voice_cloning = voice_cloning
         self.bulbul = bulbul
         self.settings = settings
+        # Replies waiting to be spoken. Only text the server wrote can be played.
+        self._speech: dict[str, dict[str, Any]] = {}
 
     def answer_question(
         self,
@@ -64,6 +101,7 @@ class GroundedChatService:
         voice_mode: str | None = None,
         voice_profile_id: str | None = None,
         speaker: str | None = None,
+        stream_audio: bool = False,
     ) -> dict[str, Any]:
         profile_id = profile["profile_id"]
         conversation_id = conversation["conversation_id"]
@@ -89,6 +127,21 @@ class GroundedChatService:
             query=question,
             profile_language=profile.get("preferred_language") or "hi-IN",
         )
+
+        # A follow-up such as "and after that?" shares no words with any memory,
+        # so look again with the question it follows on from.
+        if not retrieval_res.candidates and _is_follow_up(question):
+            earlier = [
+                m["content"]
+                for m in self.repo.list_messages_for_conversation(conversation_id)[:-1]
+                if m["role"] == "user"
+            ]
+            if earlier:
+                retrieval_res = self.retrieval.retrieve(
+                    profile_id=profile_id,
+                    query=earlier[-1],
+                    profile_language=profile.get("preferred_language") or "hi-IN",
+                )
 
         if not retrieval_res.candidates:
             answer_text = _insufficient_reply(response_language)
@@ -118,6 +171,10 @@ class GroundedChatService:
                 "is_ai_generated": True,
                 "sources": [],
                 "audio": None,
+                "speech_id": self._queue_speech(
+                    profile_id, actor_user_id, answer_text, response_language,
+                    voice_profile_id if voice_mode == "cloned" else None,
+                ) if stream_audio else None,
             }
 
         # Build retrieved memory block and authoritative allowed-ID set
@@ -127,7 +184,8 @@ class GroundedChatService:
             f"title: {c.title}\n"
             f"language: {c.language}\n"
             f"summary: {c.summary}\n"
-            f"excerpt: {c.excerpt}"
+            f"excerpt: {c.excerpt}\n"
+            f"{c.details}"
             for c in retrieval_res.candidates
         )
         history = self.repo.list_messages_for_conversation(conversation_id)[-7:-1]
@@ -137,6 +195,7 @@ class GroundedChatService:
             memories_block=memories_block,
             question=question.strip(),
             response_language=response_language,
+            person_name=profile.get("display_name") or "",
             history_block=history_block,
         )
         raw_json, llm_meta = self.llm.complete_json(
@@ -159,6 +218,8 @@ class GroundedChatService:
             else AnswerStatus.ANSWERED.value
         )
         answer_text = parsed.answer.strip()
+        if answer_status == AnswerStatus.INSUFFICIENT_EVIDENCE.value:
+            answer_text = _insufficient_reply(response_language)
 
         if answer_status == AnswerStatus.ANSWERED.value and not valid_evidence_ids:
             # Never return an "answered" state without verified retrieved evidence.
@@ -246,7 +307,164 @@ class GroundedChatService:
             "is_ai_generated": True,
             "sources": sources_payload,
             "audio": audio_ref,
+            "speech_id": self._queue_speech(
+                profile_id, actor_user_id, answer_text, response_language,
+                voice_profile_id if voice_mode == "cloned" else None,
+            ) if stream_audio and answer_text else None,
         }
+
+    def companion_reply(
+        self,
+        *,
+        profile: dict[str, Any],
+        message: str,
+        history: list[dict[str, str]],
+        response_language: str,
+        generate_audio: bool,
+        voice_profile_id: str | None,
+        actor_user_id: str,
+    ) -> dict[str, Any]:
+        """Free conversation in the person's voice. Nothing said here enters the archive."""
+        profile_id = profile["profile_id"]
+        if voice_profile_id:
+            self._approved_voice(profile_id, voice_profile_id)
+        listing = _reads.submit(
+            self.repo.list_memories, profile_id, verification_status="verified", page=1, limit=20
+        )
+        manner = self._their_own_words(profile_id)
+        items, total = listing.result()
+        blocks: dict[str, str] = {}
+        # A search (with its translation step) is only worth it when they do not all fit.
+        if total > len(items):
+            found = self.retrieval.retrieve(
+                profile_id=profile_id,
+                query=message,
+                profile_language=profile.get("preferred_language") or "hi-IN",
+            )
+            blocks = {c.memory_id: f"title: {c.title}\nsummary: {c.summary}\n{c.details}" for c in found.candidates}
+        for m in items:
+            if len(blocks) >= 20:
+                break
+            blocks.setdefault(m["memory_id"], f"title: {m['title']}\nsummary: {m['summary']}\n{_memory_details(m, [])}")
+
+        memories = "\n\n".join(f"[memory_id={mid}]\n{text}" for mid, text in blocks.items())
+        talk = "\n".join(f"{line['role'].upper()}: {line['content']}" for line in history)
+        result = self.llm.complete(
+            system_prompt=COMPANION_SYSTEM_PROMPT,
+            user_prompt=(
+                f"REQUESTED_RESPONSE_LANGUAGE: {response_language}\n"
+                f"YOU_ARE: {profile.get('display_name') or ''} ({profile.get('description') or 'family member'})\n\n"
+                f"MEMORIES:\n{memories or 'None recorded yet.'}\n\n"
+                f"HOW_THEY_TALK:\n{manner or 'No recordings yet.'}\n\n"
+                f"CONVERSATION_SO_FAR:\n{talk or 'None.'}\n\n"
+                f"FAMILY_MEMBER_SAYS:\n{message.strip()}"
+            ),
+            temperature=0.7,
+            max_tokens=400,
+        )
+        try:
+            parsed = parse_json_object(result.content)
+        except ValueError:
+            # Chatty replies sometimes skip the JSON wrapper; the words are still usable.
+            parsed = {"answer": result.content}
+        answer = str(parsed.get("answer") or "").strip()
+        if not answer:
+            raise UpstreamProviderError(code="LLM_EMPTY_REPLY", message="The companion had no reply. Please try again.")
+        cited = parsed.get("evidence_ids")
+        used = [mid for mid in cited if isinstance(mid, str) and mid in blocks] if isinstance(cited, list) else []
+
+        return {
+            "answer": answer,
+            "language": response_language,
+            "from_memories": bool(used),
+            "memory_ids": used,
+            "is_ai_generated": True,
+            "speech_id": self._queue_speech(profile_id, actor_user_id, answer, response_language, voice_profile_id)
+            if generate_audio else None,
+        }
+
+    def _approved_voice(self, profile_id: str, voice_profile_id: str) -> dict[str, Any]:
+        """The cloned voice, only while permission holds and it is approved."""
+        if not self.repo.has_active_consent(profile_id, ConsentType.VOICE_CLONING.value):
+            raise ForbiddenError(
+                "Voice cloning consent is required to generate cloned voice audio.",
+                code="VOICE_CONSENT_REQUIRED",
+            )
+        vp = self.repo.get_voice_profile(voice_profile_id)
+        if not vp or vp["profile_id"] != profile_id:
+            raise BadRequestError("VOICE_PROFILE_INVALID", "Invalid voice profile for this person.")
+        if vp.get("status") != VoiceProfileStatus.APPROVED.value or not vp.get("approved"):
+            raise BadRequestError(
+                "VOICE_PROFILE_NOT_APPROVED",
+                "Voice profile must be reviewed and approved before generating speech.",
+            )
+        return vp
+
+    def _queue_speech(
+        self, profile_id: str, user_id: str, text: str, language: str, voice_profile_id: str | None
+    ) -> str:
+        now = time.monotonic()
+        for key, item in list(self._speech.items()):
+            if item["expires"] < now:
+                self._speech.pop(key, None)
+        speech_id = uuid.uuid4().hex
+        self._speech[speech_id] = {
+            "profile_id": profile_id, "user_id": user_id, "text": text, "language": language,
+            "voice_profile_id": voice_profile_id, "expires": now + _SPEECH_LIVES_SECONDS,
+        }
+        return speech_id
+
+    def speech(self, *, profile_id: str, user_id: str, speech_id: str) -> Iterator[bytes]:
+        """Audio for a queued reply, one whole sentence per frame: 4-byte length, then PCM.
+
+        Sentences are voiced side by side and sent in order, so a slow provider can only
+        make a pause between sentences. Permission is checked again here.
+        """
+        item = self._speech.get(speech_id)
+        if (
+            not item or item["expires"] < time.monotonic()
+            or item["profile_id"] != profile_id or item["user_id"] != user_id
+        ):
+            raise NotFoundError("SPEECH_NOT_FOUND", "That reply can no longer be played.")
+        language = item["language"]
+        if item["voice_profile_id"]:
+            voice_id = self._approved_voice(profile_id, item["voice_profile_id"])["sarvam_voice_id"]
+
+            def say(part: str) -> Iterator[bytes]:
+                return self.voice_cloning.stream(voice_id=voice_id, text=part, language=language)
+        else:
+
+            def say(part: str) -> Iterator[bytes]:
+                return self.bulbul.stream(part, language_code=language)
+
+        def whole(part: str) -> bytes:
+            try:
+                return b"".join(say(part))
+            except UpstreamProviderError:
+                return b"".join(say(part))  # The provider sometimes drops a stream part way.
+
+        def frames() -> Iterator[bytes]:
+            for job in [_voices.submit(whole, part) for part in _sentences(item["text"])]:
+                pcm = job.result()
+                yield len(pcm).to_bytes(4, "little") + pcm
+
+        return frames()
+
+    def _their_own_words(self, profile_id: str, limit: int = 1500) -> str:
+        """Word-for-word extracts from their recordings, so replies can sound like them."""
+        stories = [
+            r for r in self.repo.list_recordings_for_profile(profile_id)
+            if r.get("recording_type") != "voice_sample"
+        ][:6]
+        extracts: list[str] = []
+        for transcript in _reads.map(
+            self.repo.get_latest_transcript_for_recording, [r["recording_id"] for r in stories]
+        ):
+            text = str((transcript or {}).get("verbatim_transcript") or "").strip()[:limit]
+            if text:
+                extracts.append(text)
+                limit -= len(text)
+        return "\n---\n".join(extracts)
 
     def _maybe_generate_audio(
         self,

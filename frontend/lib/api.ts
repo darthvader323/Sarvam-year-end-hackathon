@@ -1,0 +1,149 @@
+import { createClient } from "@supabase/supabase-js";
+
+// A reset link lands on the home page if /reset is not allowed in Supabase's
+// redirect list. Send it on to the right page before the client reads it.
+if (typeof window !== "undefined" && window.location.hash.includes("type=recovery") && window.location.pathname !== "/reset") {
+  window.location.replace("/reset" + window.location.hash);
+}
+
+export const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+);
+
+const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+
+export const LANGUAGES = [
+  ["hi-IN", "हिन्दी (Hindi)"],
+  ["en-IN", "English"],
+  ["bn-IN", "বাংলা (Bengali)"],
+  ["ta-IN", "தமிழ் (Tamil)"],
+  ["te-IN", "తెలుగు (Telugu)"],
+  ["mr-IN", "मराठी (Marathi)"],
+  ["gu-IN", "ગુજરાતી (Gujarati)"],
+  ["kn-IN", "ಕನ್ನಡ (Kannada)"],
+  ["ml-IN", "മലയാളം (Malayalam)"],
+  ["pa-IN", "ਪੰਜਾਬੀ (Punjabi)"],
+] as const;
+
+export async function api<T = any>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const { data } = await supabase.auth.getSession();
+  let res: Response;
+  try {
+    res = await fetch(API + path, {
+      method,
+      headers: {
+        Authorization: `Bearer ${data.session?.access_token ?? ""}`,
+        // Audio and images go as they are; everything else is JSON.
+        ...(body === undefined ? {} : { "Content-Type": body instanceof Blob ? body.type : "application/json" }),
+      },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Cannot reach the server. Is the backend running on port 8000?");
+  }
+  if (res.status === 204) return undefined as T;
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json?.error?.message ?? `Request failed (${res.status})`);
+  return json.data as T;
+}
+
+/** A spoken reply, read as it is generated (16-bit mono PCM at 24 kHz). */
+export async function apiStream(path: string): Promise<Response> {
+  const { data } = await supabase.auth.getSession();
+  const res = await fetch(API + path, { headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` } });
+  if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error?.message ?? "The reply could not be spoken.");
+  return res;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Poll a background job until it finishes; throws with the job's message if it fails. */
+export async function waitForJob(jobId: string) {
+  for (let i = 0; i < 150; i++) {
+    const job = await api(`/jobs/${jobId}`);
+    if (job.status === "completed") return job.result;
+    if (job.status === "failed" || job.status === "cancelled") {
+      throw new Error(job.error?.message ?? job.error_message ?? `The task ${job.status}.`);
+    }
+    await sleep(2000);
+  }
+  throw new Error("This is taking longer than expected. Check back in a few minutes.");
+}
+
+/** Convert any recording the browser can play into mono 16-bit WAV. */
+export async function toWav(blob: Blob, maxSeconds = Infinity): Promise<{ wav: Blob; seconds: number }> {
+  const context = new AudioContext();
+  const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+  await context.close();
+  const rate = 24000;
+  const seconds = Math.min(decoded.duration, maxSeconds);
+  const offline = new OfflineAudioContext(1, Math.ceil(seconds * rate), rate);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offline.destination);
+  source.start();
+  const samples = (await offline.startRendering()).getChannelData(0);
+
+  const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const text = (at: number, value: string) =>
+    [...value].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  samples.forEach((s, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 0x7fff, true));
+  return { wav: new Blob([view], { type: "audio/wav" }), seconds };
+}
+
+/** Create a recording, upload the audio straight to private storage and confirm it. */
+export async function uploadRecording(
+  wav: Blob,
+  details: Record<string, unknown>,
+): Promise<string> {
+  const rec = await api("/recordings", "POST", { ...details, mime_type: "audio/wav" });
+  const upload = await api(`/recordings/${rec.recording_id}/upload-url`, "POST", {
+    mime_type: "audio/wav",
+    file_size_bytes: wav.size,
+  });
+  const put = await fetch(upload.upload_url, {
+    method: "PUT",
+    headers: { "Content-Type": "audio/wav" },
+    body: wav,
+  });
+  if (!put.ok) throw new Error("The audio could not be uploaded. Please try again.");
+  await api(`/recordings/${rec.recording_id}/complete-upload`, "POST", {
+    storage_path: upload.storage_path,
+    file_size_bytes: wav.size,
+  });
+  return rec.recording_id;
+}
+
+export async function narrate(body: Record<string, unknown>): Promise<string> {
+  const created = await api("/narration", "POST", body);
+  if (created.job_id) await waitForJob(created.job_id);
+  return (await api(`/narration/${created.narration_id}/audio-url`)).audio_url;
+}
+
+export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Shrink a chosen picture to a modest JPEG before it is stored. */
+export async function toPortrait(file: File): Promise<Blob> {
+  const image = await createImageBitmap(file);
+  const scale = Math.min(1, 900 / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(image.width * scale);
+  canvas.height = Math.round(image.height * scale);
+  canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("That picture could not be read."))), "image/jpeg", 0.85),
+  );
+}
