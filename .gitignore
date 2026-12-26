@@ -48,3 +48,6 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+# The Python "lib/" rule above must not hide the frontend source
+!frontend/lib/

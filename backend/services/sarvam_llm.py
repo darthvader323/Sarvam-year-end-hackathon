@@ -11,6 +11,7 @@ import httpx
 from core.config import Settings
 from core.errors import ServiceUnavailableError, UpstreamProviderError
 from core.logging import get_logger
+from services.audio import pooled_client
 
 logger = get_logger(__name__)
 
@@ -88,8 +89,7 @@ class SarvamLLMService:
         for attempt in range(self.settings.sarvam_max_retries + 1):
             start = time.perf_counter()
             try:
-                with httpx.Client(timeout=self.settings.sarvam_timeout_seconds) as client:
-                    resp = client.post(url, headers=headers, json=payload)
+                resp = pooled_client(self.settings.sarvam_timeout_seconds).post(url, headers=headers, json=payload)
                 latency_ms = round((time.perf_counter() - start) * 1000, 2)
                 if resp.status_code >= 500 or resp.status_code == 429:
                     last_exc = UpstreamProviderError(
@@ -139,7 +139,7 @@ class SarvamLLMService:
                 )
             except UpstreamProviderError:
                 raise
-            except httpx.TimeoutException as exc:
+            except httpx.TransportError as exc:
                 last_exc = UpstreamProviderError(
                     code="LLM_TIMEOUT",
                     message="AI reasoning service timed out. Please retry.",

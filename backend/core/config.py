@@ -78,8 +78,8 @@ class Settings(BaseSettings):
     job_run_inline_in_memory_mode: bool = True
 
     # Rate Limiting
-    rate_limit_requests_per_minute: int = Field(default=60, ge=1)
-    expensive_rate_limit_per_minute: int = Field(default=20, ge=1)
+    rate_limit_requests_per_minute: int = Field(default=300, ge=1)
+    expensive_rate_limit_per_minute: int = Field(default=40, ge=1)
 
     @property
     def effective_jwt_issuer(self) -> str:

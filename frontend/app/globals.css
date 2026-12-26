@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme {
+  /* The landing page's colours: white, black, sunset peach. */
+  --color-night: #ffffff;
+  --color-coal: #ffffff;
+  --color-umber: #f5f5f5;
+  --color-line: #e5e5e5;
+  --color-gold: #171717;
+  --color-amber: #000000;
+  --color-ivory: #171717;
+  --color-sepia: #737373;
+  --color-peach: #f8a68e;
+  --font-serif: var(--font-story), var(--font-deva), Georgia, "Nirmala UI", serif;
+  --font-sans: var(--font-ui), var(--font-deva), system-ui, "Nirmala UI", sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --orb-text-primary: #ffffff;
+  --orb-motion-duration-slow: 250ms;
+  --orb-motion-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--color-night);
+  color: var(--color-ivory);
+  font-family: var(--font-sans);
+}
+
+h1, h2, h3 { font-family: var(--font-serif); font-weight: 400; }
+
+@layer components {
+  .panel { @apply rounded-3xl bg-white/95 p-6 ring-1 ring-black/10 shadow-[0_24px_60px_-36px_rgb(0_0_0/0.35)]; }
+  .btn { @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-full bg-black px-6 py-2.5 text-sm font-semibold text-white transition duration-200 hover:bg-neutral-800 active:scale-97 disabled:cursor-not-allowed disabled:opacity-40; }
+  .btn-ghost { @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2 text-sm text-ivory ring-1 ring-gold/25 transition duration-200 hover:bg-gold/10 hover:ring-gold/60 active:scale-97 disabled:cursor-not-allowed disabled:opacity-40; }
+  .field { @apply w-full rounded-xl border-0 border-b border-line bg-umber/60 px-4 py-3 text-sm text-ivory outline-none transition placeholder:text-sepia/60 focus:border-gold focus:bg-umber; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full bg-gold/10 px-3 py-1 text-xs text-gold; }
+  .eyebrow { @apply text-[11px] uppercase tracking-[0.35em] text-gold; }
+}
+
+.kenburns { animation: kenburns 30s ease-in-out infinite alternate; }
+@keyframes kenburns { from { transform: scale(1); } to { transform: scale(1.12); } }
+.shimmer { animation: shimmer 1.8s ease-in-out infinite; }
+@keyframes shimmer { 50% { opacity: 0.35; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .kenburns, .shimmer { animation: none; }
+}
+
+
+/* Film frames stay dark, so their captions need light colours. */
+.on-dark { --color-ivory: #ffffff; --color-gold: #f8a68e; --color-sepia: #d4d4d4; --color-amber: #f8a68e; }
+
+/* Dashboard card without a photograph: peach, dark text, initial lifted clear of the name. */
+.card-portrait:not(:has(img)) > span { padding-bottom: 3.5rem; font-size: 2em; }
+.card-portrait:not(:has(img)) + div { background: none; }
+.card-portrait:not(:has(img)) + div * { color: #171717; }

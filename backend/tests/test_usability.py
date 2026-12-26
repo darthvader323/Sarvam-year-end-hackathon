@@ -1,0 +1,193 @@
+"""Behaviour the web app depends on."""
+
+from services.retrieval import _memory_details
+
+
+def test_model_sees_all_evidence_not_only_the_matched_passage():
+    details = _memory_details(
+        {
+            "source_evidence": [{"excerpt": "I grew up in a village."}, {"excerpt": "In 1975 I came to Jaipur."}],
+            "time_period": {"label": None, "start_year": 1975, "end_year": None},
+        },
+        [{"description": "Moved to Jaipur"}],
+    )
+    assert "In 1975 I came to Jaipur." in details
+    assert "Moved to Jaipur" in details and "1975" in details
+
+
+def test_recordings_and_voices_can_be_listed(test_env):
+    from tests.conftest import auth_headers, create_profile_with_consent, upload_test_recording
+
+    client = test_env["client"]
+    pid = create_profile_with_consent(client, "user-1")
+    rid = upload_test_recording(test_env, pid, "user-1")
+    recs = client.get(f"/api/v1/recordings?profile_id={pid}", headers=auth_headers("user-1"))
+    assert [r["recording_id"] for r in recs.json()["data"]] == [rid]
+    assert client.get(f"/api/v1/voices?profile_id={pid}", headers=auth_headers("user-1")).json()["data"] == []
+    denied = client.get(f"/api/v1/recordings?profile_id={pid}", headers=auth_headers("stranger"))
+    assert denied.status_code == 403
+
+
+def test_bare_year_from_the_model_does_not_reject_the_extraction():
+    from schemas.common import ExtractedEventSchema
+
+    assert ExtractedEventSchema(description="moved", date="1975").date is None
+    assert str(ExtractedEventSchema(description="moved", date="1975-03-02").date) == "1975-03-02"
+
+
+def test_year_comes_only_from_the_persons_own_words():
+    from services.memory_extraction import stated_year
+
+    assert stated_year([{"excerpt": "1975 में मैं जयपुर आया"}]) == 1975
+    assert stated_year([{"excerpt": "from 1975 to 1980"}]) is None
+    assert stated_year([{"excerpt": "a village"}]) is None
+
+
+def test_quotation_does_not_include_the_memory_title():
+    from services.retrieval import _spoken_words
+
+    assert _spoken_words("First job. I sold books.", {"title": "First job"}) == "I sold books."
+
+
+def test_a_spoken_question_is_transcribed_and_not_archived(test_env):
+    from tests.conftest import auth_headers, create_profile_with_consent
+
+    client = test_env["client"]
+    pid = create_profile_with_consent(client, "user-1")
+    url = f"/api/v1/chat/{pid}/transcribe"
+    wav = _silent_wav()
+    headers = {**auth_headers("user-1"), "Content-Type": "audio/wav"}
+    assert client.post(url, content=b"not audio at all", headers=headers).status_code == 400
+    assert client.post(url, content=wav, headers={**auth_headers("stranger"), "Content-Type": "audio/wav"}).status_code == 403
+    res = client.post(url, content=wav, headers=headers)
+    assert res.status_code == 200, res.text
+    assert "text" in res.json()["data"]
+    assert client.get(f"/api/v1/recordings?profile_id={pid}", headers=auth_headers("user-1")).json()["data"] == []
+
+
+def test_portrait_is_private_and_removed_with_the_profile(test_env):
+    from tests.conftest import auth_headers, create_profile_with_consent
+
+    client = test_env["client"]
+    pid = create_profile_with_consent(client, "user-1")
+    url = f"/api/v1/profiles/{pid}/photo"
+    owner = auth_headers("user-1")
+    jpeg = b"\xff\xd8\xff\xe0" + b"0" * 64
+    assert client.get(url, headers=owner).json()["data"]["photo_url"] is None
+    assert client.post(url, content=b"<svg/>", headers={**owner, "Content-Type": "image/jpeg"}).status_code == 400
+    assert client.post(url, content=jpeg, headers={**owner, "Content-Type": "image/jpeg"}).status_code == 200
+    assert client.get(url, headers=owner).json()["data"]["photo_url"]
+    assert client.get(url, headers=auth_headers("stranger")).status_code == 403
+    assert client.delete(f"/api/v1/profiles/{pid}", headers=owner).status_code == 202
+    storage = test_env["storage"]
+    bucket = test_env["settings"].supabase_storage_bucket_recordings
+    assert storage.object_exists(bucket, f"portraits/{pid}.jpg") is None
+
+
+def _silent_wav() -> bytes:
+    import io
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(b"\x00\x00" * 16000)
+    return buffer.getvalue()
+
+
+def test_only_real_follow_ups_reuse_the_previous_question():
+    from services.chat import _is_follow_up
+
+    assert _is_follow_up("And then?")
+    assert _is_follow_up("Why?")
+    assert _is_follow_up("फिर क्या हुआ?")
+    assert not _is_follow_up("zzzz qqqq mars spaceship")
+    assert not _is_follow_up("Android phones, did he own one?")
+
+
+def test_correcting_a_transcript_keeps_the_original(test_env):
+    from tests.conftest import auth_headers, create_profile_with_consent, upload_test_recording
+
+    client = test_env["client"]
+    pid = create_profile_with_consent(client, "user-1")
+    rid = upload_test_recording(test_env, pid, "user-1")
+    headers = auth_headers("user-1")
+    client.post(f"/api/v1/recordings/{rid}/transcribe", headers=headers, json={})
+    url = f"/api/v1/recordings/{rid}/transcript"
+    before = client.get(url, headers=headers).json()["data"]
+    assert client.post(url, headers=headers, json={"text": "Corrected words."}).status_code == 201
+    after = client.get(url, headers=headers).json()["data"]
+    assert after["verbatim_transcript"] == "Corrected words."
+    original = test_env["repo"].get_transcript(before["transcript_id"])
+    assert original["verbatim_transcript"] == before["verbatim_transcript"]
+
+
+def test_companion_chats_without_writing_to_the_archive_and_drops_unknown_sources(test_env):
+    from services.sarvam_llm import LLMCompletionResult
+    from tests.conftest import auth_headers, create_profile_with_consent
+
+    client = test_env["client"]
+    pid = create_profile_with_consent(client, "user-1")
+    test_env["llm"].complete = lambda **_: LLMCompletionResult(
+        content='{"answer": "Hello, have you eaten?", "evidence_ids": ["not-a-real-memory"]}', model="fake"
+    )
+    url = f"/api/v1/chat/{pid}/companion"
+    body = {"message": "Hello", "generate_audio": False}
+    reply = client.post(url, json=body, headers=auth_headers("user-1")).json()["data"]
+    assert reply["answer"] == "Hello, have you eaten?"
+    assert reply["from_memories"] is False and reply["memory_ids"] == []
+    assert client.get(f"/api/v1/chat/{pid}/conversations", headers=auth_headers("user-1")).json()["data"] == []
+    assert client.post(url, json=body, headers=auth_headers("stranger")).status_code == 403
+
+    # A cloned voice is never used without permission to clone it.
+    refused = client.post(url, json={"message": "Hello", "voice_profile_id": "v1"}, headers=auth_headers("user-1"))
+    assert refused.status_code == 403
+
+
+def test_the_family_list_carries_what_the_cards_show(test_env):
+    from tests.conftest import auth_headers, create_profile_with_consent, upload_test_recording
+
+    client = test_env["client"]
+    pid = create_profile_with_consent(client, "user-1")
+    upload_test_recording(test_env, pid, "user-1")
+    [card] = client.get("/api/v1/profiles", headers=auth_headers("user-1")).json()["data"]
+    assert card["recording_count"] == 1 and card["last_recorded_at"]
+    assert "description" in card
+
+
+def test_companion_is_shown_how_the_person_talks(test_env):
+    from services.sarvam_llm import LLMCompletionResult
+    from tests.conftest import auth_headers, create_profile_with_consent, upload_test_recording
+
+    client = test_env["client"]
+    pid = create_profile_with_consent(client, "user-1")
+    rid = upload_test_recording(test_env, pid, "user-1")
+    test_env["repo"].create_transcript(
+        {"recording_id": rid, "profile_id": pid, "version": 1, "verbatim_transcript": "अरे बेटा, सुनो तो ज़रा"}
+    )
+    prompts = []
+
+    def reply(**kwargs):
+        prompts.append(kwargs["user_prompt"])
+        return LLMCompletionResult(content='{"answer": "हाँ बेटा", "evidence_ids": []}', model="fake")
+
+    test_env["llm"].complete = reply
+    client.post(f"/api/v1/chat/{pid}/companion", json={"message": "Hello", "generate_audio": False}, headers=auth_headers("user-1"))
+    assert "अरे बेटा, सुनो तो ज़रा" in prompts[0].split("HOW_THEY_TALK:")[1]
+
+
+def test_a_reply_is_spoken_only_to_the_person_who_asked(test_env):
+    from services.sarvam_llm import LLMCompletionResult
+    from tests.conftest import auth_headers, create_profile_with_consent
+
+    client = test_env["client"]
+    pid = create_profile_with_consent(client, "user-1")
+    test_env["llm"].complete = lambda **_: LLMCompletionResult(content='{"answer": "Hello"}', model="fake")
+    reply = client.post(f"/api/v1/chat/{pid}/companion", json={"message": "Hi"}, headers=auth_headers("user-1")).json()["data"]
+    url = f"/api/v1/chat/{pid}/speech/{reply['speech_id']}"
+    heard = client.get(url, headers=auth_headers("user-1"))
+    assert heard.status_code == 200 and heard.content == (200).to_bytes(4, "little") + b"\x02\x00" * 100
+    assert client.get(url, headers=auth_headers("stranger")).status_code == 403
+    assert client.get(f"/api/v1/chat/{pid}/speech/nothing", headers=auth_headers("user-1")).status_code == 404

@@ -1,0 +1,196 @@
+"use client";
+
+import { Search } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { useCallback, useEffect, useState } from "react";
+import { api, message } from "@/lib/api";
+import type { LifeEvent, MemoryDetail, MemorySummary, Profile } from "@/lib/types";
+import { Keepsake } from "./keepsakes";
+import { Busy, ErrorNote, Modal, PageHead, Portrait, Skeleton } from "./ui";
+import { WavePlayer } from "./wave-player";
+
+export const STATUS: { [k: string]: string } = { needs_review: "Needs review", verified: "Approved", rejected: "Rejected" };
+export const pretty = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+
+function Detail({ summary: item, onChange }: { summary: MemorySummary; onChange: () => void }) {
+  const id = item.memory_id;
+  const [memory, setMemory] = useState<MemoryDetail | null>(null);
+  const [events, setEvents] = useState<LifeEvent[]>([]);
+  const [audio, setAudio] = useState("");
+  const [title, setTitle] = useState("");
+  const [summary, setSummary] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<MemoryDetail>(`/memories/${id}`).then((m) => { setMemory(m); setTitle(m.title); setSummary(m.summary); }).catch((e) => setError(message(e)));
+    api(`/memories/${id}/sources`).then((s) => setAudio(s.audio_url ?? "")).catch(() => {});
+    api(`/memories/${id}/events`).then((r) => setEvents(r.events)).catch(() => {});
+  }, [id]);
+
+  async function act(label: string, work: () => Promise<unknown>) {
+    setBusy(label);
+    setError("");
+    try {
+      await work();
+    } catch (e) {
+      setError(message(e));
+    }
+    setBusy("");
+  }
+
+  const review = (status: "verified" | "rejected") =>
+    act("Saving…", async () => {
+      if (memory && (title !== memory.title || summary !== memory.summary)) await api(`/memories/${id}`, "PATCH", { title, summary });
+      await api(`/memories/${id}/verify`, "POST", { reviewed: true, verification_status: status });
+      onChange();
+    });
+
+  if (!memory) return error ? <ErrorNote text={error} /> : <Busy text="Opening…" />;
+
+  const year = events.find((e) => e.start_year)?.start_year;
+
+  return (
+    <div className="space-y-6 pb-10">
+      <div className="text-center">
+        <p className="eyebrow">{memory.category ? pretty(memory.category) : "Memory"}{year ? ` · ${year}` : ""}</p>
+        <span className="chip mt-3">{STATUS[memory.verification_status]}</span>
+      </div>
+      <input className="field !bg-transparent text-center font-serif !text-3xl" aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
+      <textarea className="field font-serif !text-lg leading-relaxed" aria-label="Summary" rows={4} value={summary} onChange={(e) => setSummary(e.target.value)} />
+
+      {(memory.people.length > 0 || memory.places.length > 0) && (
+        <dl className="grid gap-4 sm:grid-cols-2">
+          {[["People", memory.people], ["Places", memory.places]].map(([label, list]) => (list as MemoryDetail["people"]).length > 0 && (
+            <div key={label as string}>
+              <dt className="eyebrow">{label as string}</dt>
+              <dd className="mt-2 flex flex-wrap gap-2">{(list as MemoryDetail["people"]).map((e) => <span key={e.entity_id} className="chip">{e.name}</span>)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      {memory.original_text && (
+        <section>
+          <p className="eyebrow">In their words</p>
+          <blockquote className="mt-2 border-l-2 border-gold/50 pl-4 font-serif text-xl italic leading-relaxed">{memory.original_text}</blockquote>
+        </section>
+      )}
+      {audio && <WavePlayer src={audio} ai={false} />}
+      {(memory.uncertainties?.length ?? 0) > 0 && <p className="text-sm text-amber">Please check: {memory.uncertainties!.join("; ")}</p>}
+
+      <div className="flex flex-wrap justify-center gap-2">
+        <button className="btn" disabled={!!busy} onClick={() => review("verified")}>Approve</button>
+        <button className="btn-ghost" disabled={!!busy} onClick={() => review("rejected")}>Reject</button>
+        <button className="btn-ghost" disabled={!!busy} onClick={() => confirm("Delete this memory? The original recording is kept.") && act("Deleting…", async () => { await api(`/memories/${id}`, "DELETE"); onChange(); })}>Delete</button>
+      </div>
+      {busy && <Busy text={busy} />}
+      <ErrorNote text={error} />
+
+      <div className="panel"><Keepsake memory={item} text={memory.summary} /></div>
+    </div>
+  );
+}
+
+type Item = MemorySummary & { year: number | null; period: string | null };
+
+export function Memories({ profile }: { profile: Profile }) {
+  const [people, setPeople] = useState<Profile[]>([profile]);
+  const [who, setWho] = useState(profile.profile_id);
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [category, setCategory] = useState("");
+  const [decade, setDecade] = useState("");
+  const [open, setOpen] = useState<Item | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => { api<Profile[]>("/profiles?limit=100").then(setPeople).catch(() => {}); }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const ids = who ? [who] : people.map((p) => p.profile_id);
+      const all = await Promise.all(ids.map(async (pid) => {
+        const [memories, timeline] = await Promise.all([
+          api<MemorySummary[]>(`/memories?profile_id=${pid}&limit=100`),
+          api<{ events: LifeEvent[] }>(`/timeline/${pid}`),
+        ]);
+        return memories.map((m) => {
+          const event = timeline.events.find((e) => e.memory_id === m.memory_id && (e.start_year || e.time_period));
+          return { ...m, year: event?.start_year ?? null, period: event?.time_period ?? null };
+        });
+      }));
+      setItems(all.flat());
+    } catch (e) {
+      setError(message(e));
+    }
+  }, [who, people]);
+  useEffect(() => { load(); }, [load]);
+
+  const words = search.toLowerCase();
+  const shown = items?.filter((m) =>
+    (!status || m.verification_status === status) &&
+    (!category || m.category === category) &&
+    (!decade || (decade === "none" ? !m.year : m.year != null && Math.floor(m.year / 10) * 10 === Number(decade))) &&
+    (!words || `${m.title} ${m.summary}`.toLowerCase().includes(words)),
+  );
+  const categories = [...new Set(items?.map((m) => m.category).filter(Boolean) as string[])];
+  const decades = [...new Set(items?.flatMap((m) => (m.year ? [Math.floor(m.year / 10) * 10] : [])))].sort();
+  const nameOf = (pid: string) => people.find((p) => p.profile_id === pid)?.display_name ?? profile.display_name;
+
+  return (
+    <div className="space-y-8">
+      <PageHead eyebrow="Memory archive" title="A library of lives." sub="Every story, with the voice and the words it came from." />
+
+      <div className="space-y-3">
+        <label className="relative block">
+          <Search size={16} className="absolute left-4 top-3.5 text-sepia" />
+          <input className="field !pl-11" type="search" aria-label="Search memories" placeholder="Search memories…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </label>
+        <div className="grid gap-2 sm:grid-cols-4">
+          <select className="field" aria-label="Family member" value={who} onChange={(e) => { setWho(e.target.value); setItems(null); }}>
+            <option value="">Everyone</option>
+            {people.map((p) => <option key={p.profile_id} value={p.profile_id}>{p.display_name}</option>)}
+          </select>
+          <select className="field" aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">All categories</option>
+            {categories.map((c) => <option key={c} value={c}>{pretty(c)}</option>)}
+          </select>
+          <select className="field" aria-label="Time period" value={decade} onChange={(e) => setDecade(e.target.value)}>
+            <option value="">Any time</option>
+            {decades.map((d) => <option key={d} value={d}>{d}s</option>)}
+            <option value="none">Date not recorded</option>
+          </select>
+          <select className="field" aria-label="Verification status" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="">Any status</option>
+            {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </div>
+      </div>
+
+      <ErrorNote text={error} />
+      {!shown && !error && <Skeleton />}
+      {shown?.length === 0 && <p className="text-center font-serif text-2xl text-sepia">{items?.length ? "No memory matches that." : "Nothing here yet. Record a story to begin."}</p>}
+      <motion.div layout className="grid gap-4 sm:grid-cols-2">
+        <AnimatePresence>
+          {shown?.map((m, i) => (
+            <motion.button layout key={m.memory_id} onClick={() => setOpen(m)} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ delay: Math.min(i * 0.06, 0.5) }}
+              className="group panel cursor-pointer text-left transition-shadow hover:shadow-[0_0_34px_rgb(248_166_142/0.18)] hover:ring-gold/40">
+              <div className="flex items-center gap-3">
+                <Portrait id={m.profile_id} name={nameOf(m.profile_id)} className="size-11 rounded-full" />
+                <span className="text-xs text-sepia">{nameOf(m.profile_id)}<br />{m.year ?? m.period ?? "Date not recorded"}</span>
+                <span className="chip ml-auto">{STATUS[m.verification_status]}</span>
+              </div>
+              <h3 className="mt-4 text-2xl leading-tight">{m.title}</h3>
+              <p className="mt-2 line-clamp-3 text-sm text-sepia">{m.summary}</p>
+            </motion.button>
+          ))}
+        </AnimatePresence>
+      </motion.div>
+
+      <Modal open={!!open} onClose={() => setOpen(null)} label={open?.title ?? "Memory"}>
+        {open && <Detail summary={open} onChange={() => { setOpen(null); load(); }} />}
+      </Modal>
+    </div>
+  );
+}

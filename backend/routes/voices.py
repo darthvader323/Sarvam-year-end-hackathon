@@ -180,6 +180,22 @@ def create_voice_profile(
     )
 
 
+@router.get("")
+def list_voice_profiles(
+    profile_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    return ok(
+        [
+            _sanitize_voice_profile(vp, container)
+            for vp in container.repo.list_voice_profiles_for_profile(profile_id)
+            if vp.get("status") != VoiceProfileStatus.DELETED.value
+        ]
+    )
+
+
 @router.get("/{voice_profile_id}")
 def get_voice_profile(
     voice_profile_id: str,

@@ -19,7 +19,7 @@ from schemas.recordings import (
     RecordingCreateRequest,
     UploadUrlRequest,
 )
-from schemas.transcriptions import TranscribeRequest
+from schemas.transcriptions import TranscribeRequest, TranscriptCorrectionRequest
 from services.audit import record_audit_event
 from services.storage import (
     canonical_mime,
@@ -105,6 +105,22 @@ def create_recording(
             "status": rec["status"],
             "created_at": rec["created_at"],
         }
+    )
+
+
+@router.get("")
+def list_recordings(
+    profile_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    fields = ("recording_id", "title", "recording_type", "category", "status", "duration_seconds", "created_at")
+    return ok(
+        [
+            {key: rec.get(key) for key in fields}
+            for rec in container.repo.list_recordings_for_profile(profile_id)
+        ]
     )
 
 
@@ -377,3 +393,39 @@ def get_transcript(
             "created_at": transcript["created_at"],
         }
     )
+
+
+@router.post("/{recording_id}/transcript", status_code=status.HTTP_201_CREATED)
+def correct_transcript(
+    recording_id: str,
+    body: TranscriptCorrectionRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    """Save a human correction as a new version; the machine transcript is kept."""
+    rec = _get_authorized_recording(container, recording_id, user, FamilyRole.EDITOR)
+    original = container.repo.get_latest_transcript_for_recording(recording_id)
+    if not original:
+        raise NotFoundError("TRANSCRIPT_NOT_FOUND", "No transcript is available for this recording yet.")
+    corrected = container.repo.create_transcript(
+        {
+            "recording_id": recording_id,
+            "profile_id": rec["profile_id"],
+            "language": original["language"],
+            "mode": original.get("mode") or "transcribe",
+            "verbatim_transcript": body.text.strip(),
+            "cleaned_transcript": None,
+            "segments": original.get("segments") or [],
+            "provider_metadata": {"corrected_from": original["transcript_id"], "corrected_by": user.user_id},
+            "status": "completed",
+        }
+    )
+    record_audit_event(
+        container.repo,
+        actor_user_id=user.user_id,
+        action="transcript.corrected",
+        resource_type="recording",
+        resource_id=recording_id,
+        profile_id=rec["profile_id"],
+    )
+    return ok({"transcript_id": corrected["transcript_id"], "recording_id": recording_id})

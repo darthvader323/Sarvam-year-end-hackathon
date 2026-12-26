@@ -8,7 +8,11 @@ import shutil
 import subprocess
 import tempfile
 import wave
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
+
+import httpx
 
 from core.errors import UpstreamProviderError
 
@@ -110,3 +114,39 @@ def concat_wav(segments: list[bytes]) -> bytes:
             message="Generated audio could not be combined.",
         ) from exc
     return _write_wav(params, b"".join(frames))
+
+
+# Sample rate asked of every streaming speech endpoint.
+PCM_RATE = 24000
+
+
+def pcm_to_wav(pcm: bytes, *, sample_rate: int = PCM_RATE) -> bytes:
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm)
+    return output.getvalue()
+
+
+_clients: dict[tuple[Any, float], httpx.Client] = {}
+
+
+def pooled_client(timeout: float) -> httpx.Client:
+    """One kept-alive connection pool, so each request does not pay for a new TLS handshake."""
+    key = (httpx.Client, timeout)
+    if key not in _clients:
+        _clients[key] = httpx.Client(timeout=timeout, limits=httpx.Limits(keepalive_expiry=60))
+    return _clients[key]
+
+
+def stream_audio(url: str, *, timeout: float, error_code: str, message: str, **request: Any) -> Iterator[bytes]:
+    """POST to a speech endpoint and yield the audio bytes as they arrive."""
+    try:
+        with pooled_client(timeout).stream("POST", url, **request) as resp:
+            if resp.status_code >= 400:
+                raise UpstreamProviderError(code=error_code, message=message)
+            yield from resp.iter_bytes()
+    except httpx.HTTPError as exc:
+        raise UpstreamProviderError(code=error_code, message=message) from exc

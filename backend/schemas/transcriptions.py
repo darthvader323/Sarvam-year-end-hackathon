@@ -10,6 +10,10 @@ class TranscribeRequest(BaseModel):
     keyterms: list[str] = Field(default_factory=list, max_length=50)
 
 
+class TranscriptCorrectionRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=100_000)
+
+
 class TranscriptSegment(BaseModel):
     segment_id: str
     start_seconds: float | None = None

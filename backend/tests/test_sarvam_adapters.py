@@ -101,7 +101,7 @@ def test_llm_complete_json():
         },
     )
     with patch("services.sarvam_llm.httpx.Client") as mock_client_cls:
-        mock_client_cls.return_value.__enter__.return_value.post.return_value = mock_resp
+        mock_client_cls.return_value.post.return_value = mock_resp
         data, meta = svc.complete_json(system_prompt="sys", user_prompt="usr")
     assert data["question"] == "What happened next?"
     assert meta.request_id == "chat-1"
@@ -121,8 +121,10 @@ def test_voice_cloning_and_bulbul_http_adapters():
         created = vc.create_voice(b"wav", name="Dadaji")
         assert created.voice_id == "v-123"
 
-        client.post.return_value = _mock_response(200, {"audio_b64": b64_wav})
-        synth = vc.synthesize(voice_id="v-123", text="Namaste")
+        with patch("services.audio.httpx.Client") as audio_cls:
+            stream = audio_cls.return_value.stream
+            stream.return_value.__enter__.return_value = MagicMock(status_code=200, iter_bytes=lambda: iter([b"\0\0" * 100]))
+            synth = vc.synthesize(voice_id="v-123", text="Namaste")
         assert len(synth.audio_bytes) > 0
 
         client.delete.return_value = _mock_response(204, {})

@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import re
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -12,7 +13,7 @@ from core.config import Settings
 from core.errors import BadRequestError, ServiceUnavailableError, UpstreamProviderError
 from core.logging import get_logger
 from models.enums import SUPPORTED_BULBUL_EMOTION_TAGS
-from services.audio import concat_wav
+from services.audio import PCM_RATE, stream_audio, concat_wav
 
 logger = get_logger(__name__)
 
@@ -104,6 +105,30 @@ class BulbulProService:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+
+    def stream(self, text: str, *, language_code: str = "hi-IN") -> Iterator[bytes]:
+        """Conversational speech as it is made. The expressive Pro model takes too long to chat with."""
+        if not self.settings.sarvam_configured:
+            raise ServiceUnavailableError(
+                code="SARVAM_NOT_CONFIGURED",
+                message="Expressive narration service is not configured.",
+            )
+        for part in split_text_for_bulbul(text, max_chars=3000):
+            yield from stream_audio(
+                f"{self.settings.sarvam_api_base_url.rstrip('/')}/text-to-speech/stream",
+                timeout=self.settings.sarvam_timeout_seconds,
+                error_code="BULBUL_REQUEST_REJECTED",
+                message="Speech could not be made.",
+                headers={"api-subscription-key": self.settings.sarvam_api_key},
+                json={
+                    "text": part,
+                    "language_code": language_code,
+                    "model": "bulbul:v3",
+                    "speaker": "shubh",
+                    "output_audio_codec": "linear16",
+                    "speech_sample_rate": PCM_RATE,
+                },
+            )
 
     def synthesize(
         self,

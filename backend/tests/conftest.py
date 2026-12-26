@@ -206,6 +206,9 @@ class FakeVoiceCloning:
     def synthesize(self, *, voice_id: str, text: str, language: str = "hi-IN") -> VoiceSynthesisResult:
         return VoiceSynthesisResult(audio_bytes=make_dummy_wav(), request_id="req-vc-synth-1")
 
+    def stream(self, **_):
+        yield b"\x01\x00" * 100
+
     def delete_voice(self, voice_id: str) -> str:
         self.deleted_ids.append(voice_id)
         return "deleted"
@@ -214,6 +217,9 @@ class FakeVoiceCloning:
 class FakeBulbul:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
+
+    def stream(self, text: str, *, language_code="hi-IN"):
+        yield b"\x02\x00" * 100
 
     def synthesize(self, text: str, *, language_code="hi-IN", speaker=None, style=None, idempotency_key=None) -> BulbulNarrationResult:
         from services.bulbul_pro import split_text_for_bulbul, validate_emotion_tags

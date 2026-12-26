@@ -196,6 +196,10 @@ class DeletionService:
                 if not ok_del:
                     pending_failures.append(f"narration_storage:{nar['narration_id']}")
 
+        portrait = f"portraits/{profile_id}.jpg"
+        if not self.storage.delete_object(self.settings.supabase_storage_bucket_recordings, portrait):
+            pending_failures.append("portrait_storage")
+
         # 4. Delete original recording objects
         for rec in self.repo.list_recordings_for_profile(profile_id):
             if rec.get("storage_path"):
