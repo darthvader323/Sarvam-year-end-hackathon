@@ -48,17 +48,18 @@ def test_split_wav_keeps_every_frame():
     assert max(lengths) <= 29 and sum(lengths) == pytest.approx(70)
 
 
-def test_clone_uses_multipart_and_speaks_the_whole_text():
-    audio = base64.b64encode(make_dummy_wav()).decode()
+def test_clone_streams_multipart_and_speaks_the_whole_text():
     text = " ".join(["This is one sentence about Jaipur."] * 60)
-    with patch("services.voice_cloning.httpx.Client") as cls:
-        post = cls.return_value.__enter__.return_value.post
-        post.return_value = _response({"audio_b64": audio})
-        VoiceCloningService(_settings()).synthesize(voice_id="v1", text=text)
-    sent = [c.kwargs["files"]["text"][1] for c in post.call_args_list]
+    with patch("services.audio.httpx.Client") as cls:
+        stream = cls.return_value.stream
+        stream.return_value.__enter__.return_value = MagicMock(status_code=200, iter_bytes=lambda: iter([b"\0\0" * 100]))
+        audio = VoiceCloningService(_settings()).synthesize(voice_id="v1", text=text).audio_bytes
+    assert audio[:4] == b"RIFF"
+    assert stream.call_args.args[1].endswith("/voices/clone/stream")
+    sent = [c.kwargs["files"]["text"][1] for c in stream.call_args_list]
     assert len(sent) > 1 and all(len(t) <= 1000 for t in sent)
     assert " ".join(sent) == text
-    assert all("json" not in c.kwargs for c in post.call_args_list)
+    assert all("json" not in c.kwargs for c in stream.call_args_list)
 
 
 def test_voice_delete_uses_documented_path():

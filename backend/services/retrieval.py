@@ -23,6 +23,27 @@ class RetrievalCandidate:
     start_seconds: float | None
     end_seconds: float | None
     score: float
+    # Everything recorded for this memory, not only the passage that matched the search.
+    details: str = ""
+
+
+def _spoken_words(chunk: str, memory: dict[str, Any]) -> str:
+    """Chunks are indexed with the memory title in front; a quotation must not include it."""
+    return chunk.removeprefix(f"{(memory.get('title') or '').strip()}. ")
+
+
+def _memory_details(memory: dict[str, Any], events: list[dict[str, Any]]) -> str:
+    lines = [
+        f"recorded words: {ev['excerpt']}"
+        for ev in memory.get("source_evidence") or []
+        if ev.get("excerpt")
+    ]
+    lines += [f"event: {ev['description']}" for ev in events if ev.get("description")]
+    period = memory.get("time_period") or {}
+    stated = [str(period[k]) for k in ("label", "start_year", "end_year") if period.get(k)]
+    if stated:
+        lines.append(f"time period: {', '.join(stated)}")
+    return "\n".join(lines)[:2500]
 
 
 @dataclass
@@ -112,7 +133,8 @@ class RetrievalService:
                     transcript_id=hit.get("transcript_id") or memory.get("source_transcript_id"),
                     title=memory.get("title") or "",
                     summary=memory.get("summary") or "",
-                    excerpt=str(hit.get("text") or "")[:600],
+                    excerpt=_spoken_words(str(hit.get("text") or ""), memory)[:600],
+                    details=_memory_details(memory, self.repo.list_events_for_memory(memory["memory_id"])),
                     language=memory.get("language") or profile_language,
                     start_seconds=hit.get("start_seconds"),
                     end_seconds=hit.get("end_seconds"),

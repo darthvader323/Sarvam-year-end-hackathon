@@ -70,6 +70,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         "/transcribe",
         "/extract-memories",
         "/messages",
+        "/companion",
         "/voices/create",
         "/test",
         "/narration",

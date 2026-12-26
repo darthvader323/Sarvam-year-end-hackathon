@@ -45,6 +45,15 @@ def _find_matching_segments(
     return matched
 
 
+_YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+
+
+def stated_year(evidence: list[dict[str, Any]]) -> int | None:
+    """The year, only if the person's own words for this memory mention exactly one."""
+    years = {int(y) for ev in evidence for y in _YEAR_RE.findall(str(ev.get("excerpt") or ""))}
+    return years.pop() if len(years) == 1 else None
+
+
 def verify_quotes(
     quotes: list[str],
     verbatim_transcript: str,
@@ -266,6 +275,12 @@ class MemoryExtractionService:
                     transcript_id=transcript_id,
                 )
 
+                if item.time_period.start_year is None:
+                    year = stated_year(verified_evidence)
+                    if year:
+                        item.time_period.start_year = year
+                        item.time_period.certainty = DateCertainty.CONFIRMED.value
+
                 uncertainties = list(item.uncertainties)
                 if dropped_quotes:
                     note = f"{len(dropped_quotes)} unverified quote(s) discarded during transcript verification."
@@ -362,7 +377,9 @@ class MemoryExtractionService:
                                 "time_period": item.time_period.label,
                                 "start_year": item.time_period.start_year,
                                 "end_year": item.time_period.end_year,
-                                "date_certainty": certainty,
+                                "date_certainty": item.time_period.certainty
+                                if certainty == DateCertainty.UNKNOWN.value and item.time_period.start_year
+                                else certainty,
                                 "category": memory_record.get("category"),
                                 "verification_status": VerificationStatus.NEEDS_REVIEW.value,
                             }

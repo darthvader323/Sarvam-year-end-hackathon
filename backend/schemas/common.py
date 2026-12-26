@@ -99,6 +99,17 @@ class ExtractedEventSchema(BaseModel):
     date: DateType | None = None
     date_certainty: Literal["confirmed", "approximate", "unknown"] = "unknown"
 
+    @field_validator("date", mode="before")
+    @classmethod
+    def _full_dates_only(cls, value: Any) -> Any:
+        """A bare year or vague phrase is not a date; never invent the day or month."""
+        if isinstance(value, str):
+            try:
+                return DateType.fromisoformat(value.strip())
+            except ValueError:
+                return None
+        return value if isinstance(value, DateType) else None
+
     @field_validator("date_certainty", mode="before")
     @classmethod
     def _coerce_certainty(cls, value: Any) -> str:

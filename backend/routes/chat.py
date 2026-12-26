@@ -1,13 +1,18 @@
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Body, Depends, Query, Response, status
+from fastapi.responses import StreamingResponse
 
 from core.deps import AppContainer, get_container, require_profile_access
-from core.errors import NotFoundError
+from core.errors import BadRequestError, NotFoundError, PayloadTooLargeError
 from core.responses import ok, paginated
 from core.security import AuthenticatedUser, get_current_user
 from models.enums import FamilyRole
-from schemas.chat import ChatMessageRequest, ConversationCreateRequest
+from schemas.chat import ChatMessageRequest, CompanionRequest, ConversationCreateRequest
+from services.storage import verify_audio_magic_bytes
 
 router = APIRouter(prefix="/chat", tags=["Conversations"])
+
+# A spoken question is at most half a minute of 24 kHz mono WAV.
+_MAX_QUESTION_BYTES = 3 * 1024 * 1024
 
 
 def _get_authorized_conversation(
@@ -51,6 +56,58 @@ def create_conversation(
             "created_at": conv["created_at"],
         }
     )
+
+
+@router.post("/{profile_id}/transcribe")
+def transcribe_question(
+    profile_id: str,
+    audio: bytes = Body(..., media_type="audio/wav"),
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    """Turn a spoken question into text. The audio is not stored in the archive."""
+    require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    if len(audio) > _MAX_QUESTION_BYTES:
+        raise PayloadTooLargeError("QUESTION_TOO_LONG", "Please ask a shorter question.")
+    if not verify_audio_magic_bytes(audio, "audio/wav"):
+        raise BadRequestError("INVALID_AUDIO", "The question must be WAV audio.")
+    result = container.saaras.transcribe(audio, filename="question.wav", mime_type="audio/wav")
+    return ok({"text": result.verbatim_transcript, "language": result.language})
+
+
+@router.post("/{profile_id}/companion")
+def talk_with_companion(
+    profile_id: str,
+    body: CompanionRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    profile = require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    return ok(
+        container.chat.companion_reply(
+            profile=profile,
+            message=body.message,
+            history=[line.model_dump() for line in body.history],
+            response_language=body.response_language,
+            generate_audio=body.generate_audio,
+            voice_profile_id=body.voice_profile_id,
+            actor_user_id=user.user_id,
+        )
+    )
+
+
+@router.get("/{profile_id}/speech/{speech_id}")
+def stream_speech(
+    profile_id: str,
+    speech_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+):
+    """Frames of 16-bit mono PCM at 24 kHz, one per sentence, sent as each is ready."""
+    require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    audio = container.chat.speech(profile_id=profile_id, user_id=user.user_id, speech_id=speech_id)
+    # Headers go at once (refusals were raised above), so the listener can skip while waiting.
+    return StreamingResponse(audio, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{profile_id}/conversations")
@@ -107,6 +164,7 @@ def send_message(
         voice_mode=body.voice_mode,
         voice_profile_id=body.voice_profile_id,
         speaker=body.speaker,
+        stream_audio=body.stream_audio,
     )
     return ok(result)
 

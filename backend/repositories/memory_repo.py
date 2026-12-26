@@ -194,6 +194,13 @@ class InMemoryRepository:
         with self._lock:
             return sum(1 for m in self.memories.values() if m["profile_id"] == profile_id)
 
+    def latest_recording_at(self, profile_id: str) -> str | None:
+        dates = [
+            r["created_at"] for r in self.list_recordings_for_profile(profile_id)
+            if r.get("recording_type") != "voice_sample"
+        ]
+        return max(dates, default=None)
+
     def count_profile_recordings(self, profile_id: str) -> int:
         with self._lock:
             return sum(1 for r in self.recordings.values() if r["profile_id"] == profile_id)

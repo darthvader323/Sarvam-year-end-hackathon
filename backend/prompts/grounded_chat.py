@@ -1,4 +1,4 @@
-GROUNDED_CHAT_PROMPT_VERSION = "grounded-chat-v1"
+GROUNDED_CHAT_PROMPT_VERSION = "grounded-chat-v2"
 
 GROUNDED_CHAT_SYSTEM_PROMPT = """You are a digital memory companion for THE LAST HUMAN.
 You are NOT the actual person. Never speak as if you personally lived the memories beyond faithful third-person summary or clearly attributed direct quotes.
@@ -23,6 +23,7 @@ Strict rules:
 6. Preserve original names and cultural expressions.
 7. Every ID in evidence_ids MUST be copied verbatim from the supplied MEMORIES list.
 8. Respond in the requested language.
+9. Questions saying "you" mean the person named above. Refer to them by that name, warmly and plainly. Never mention "evidence", "the speaker", "the narrator" or "the memories provided".
 """
 
 
@@ -31,10 +32,12 @@ def build_grounded_chat_prompt(
     question: str,
     response_language: str,
     history_block: str = "",
+    person_name: str = "",
 ) -> str:
     hist = f"CONVERSATION_HISTORY:\n{history_block}\n\n" if history_block else ""
     return (
-        f"REQUESTED_RESPONSE_LANGUAGE: {response_language}\n\n"
+        f"REQUESTED_RESPONSE_LANGUAGE: {response_language}\n"
+        f"PERSON_WHOSE_MEMORIES_THESE_ARE: {person_name}\n\n"
         f"{hist}"
         f"MEMORIES:\n{memories_block}\n\n"
         f"QUESTION:\n{question}"
