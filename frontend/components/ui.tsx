@@ -67,11 +67,23 @@ export function PageHead({ eyebrow, title, sub }: { eyebrow: string; title: stri
   );
 }
 
+// Each photo link is signed for five minutes. Reusing it means the browser already has the picture,
+// so changing tabs does not blank it and download it again.
+const photos = new Map<string, { url: string | null; at: number }>();
+const freshPhoto = (id: string) => {
+  const hit = photos.get(id);
+  return hit && Date.now() - hit.at < 4 * 60_000 ? hit : undefined;
+};
+/** Call after uploading a new photograph. */
+export const forgetPhoto = (id: string) => photos.delete(id);
+
 /** The person's own photograph, or their initial until one is added. */
 export function Portrait({ id, name, version = 0, className }: { id: string; name: string; version?: number; className?: string }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const [url, setUrl] = useState<string | null>(() => freshPhoto(id)?.url ?? null);
   useEffect(() => {
-    api(`/profiles/${id}/photo`).then((r) => setUrl(r.photo_url)).catch(() => {});
+    const hit = freshPhoto(id);
+    if (hit) return setUrl(hit.url);
+    api(`/profiles/${id}/photo`).then((r) => { photos.set(id, { url: r.photo_url, at: Date.now() }); setUrl(r.photo_url); }).catch(() => {});
   }, [id, version]);
   return (
     <span className={cn("portrait relative block size-24 shrink-0 overflow-hidden bg-linear-to-br from-[#fbe3da] to-[#f8a68e]", className)}>

@@ -1,8 +1,9 @@
 "use client";
 
-import { Archive, Clapperboard, Headphones, MessageCircle, Mic, Settings as Cog, Waypoints } from "lucide-react";
+import { Archive, ArrowLeft, Clapperboard, Headphones, MessageCircle, Mic, Settings as Cog, Waypoints } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Ask } from "@/components/ask";
 import { Cinema } from "@/components/cinema";
@@ -22,41 +23,37 @@ type Tab = keyof typeof TABS;
 
 function Person() {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [people, setPeople] = useState<Profile[]>([]);
   const [tab, setTab] = useState<Tab>("Studio");
   const [error, setError] = useState("");
+  // Counts changes made in Settings, so the photograph is fetched again only then.
+  const [photo, setPhoto] = useState(0);
 
   const reload = useCallback(() => {
     api<Profile>(`/profiles/${id}`).then(setProfile).catch((e) => setError(message(e)));
   }, [id]);
   // Also on each tab change: saving a story can grant a permission the other tabs show.
   useEffect(reload, [reload, tab]);
-  useEffect(() => { api<Profile[]>("/profiles?limit=100").then(setPeople).catch(() => {}); }, []);
   useEffect(() => {
     const wanted = new URLSearchParams(location.search).get("tab");
     if (wanted && wanted in TABS) setTab(wanted as Tab);
   }, []);
 
-  if (error) return <ErrorNote text={error} />;
+  const back = <Link href="/family" className="btn-ghost"><ArrowLeft size={15} /> All family members</Link>;
+  if (error) return <div className="space-y-4">{back}<ErrorNote text={error} /></div>;
   if (!profile) return <Skeleton />;
 
   return (
     <div className="space-y-8">
+      <div>{back}</div>
       <div className="group flex flex-wrap items-center gap-4">
-        <Portrait key={tab === "Settings" ? "s" : "p"} id={id} name={profile.display_name} className="size-16 rounded-2xl" />
+        <Portrait version={photo} id={id} name={profile.display_name} className="size-16 rounded-2xl" />
         <div className="mr-auto">
           <h1 className="text-4xl leading-none">{profile.display_name}</h1>
           {profile.description && <p className="text-sm text-gold">{profile.description}</p>}
         </div>
-        {people.length > 1 && tab !== "Cinema" && (
-          <select className="field !w-auto" aria-label="Switch profile" value={id} onChange={(e) => router.push(`/family/${e.target.value}?tab=${encodeURIComponent(tab)}`)}>
-            {people.map((p) => <option key={p.profile_id} value={p.profile_id}>{p.display_name}</option>)}
-          </select>
-        )}
       </div>
-      {tab !== "Archive" && <RecentMemories key={tab} profileId={id} onOpen={() => setTab("Archive")} />}
+      <RecentMemories profileId={id} refresh={tab} hidden={tab === "Archive"} onOpen={() => setTab("Archive")} />
       <nav className="sticky top-2 z-30 flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-white/85 p-1.5 ring-1 ring-black/5 backdrop-blur">
         {(Object.keys(TABS) as Tab[]).map((t) => {
           const Icon = TABS[t];
@@ -76,7 +73,7 @@ function Person() {
           {tab === "Ask" && <Ask profile={profile} />}
           {tab === "Keepsakes" && <Keepsakes profile={profile} onChange={reload} />}
           {tab === "Cinema" && <Cinema profile={profile} />}
-          {tab === "Settings" && <Settings profile={profile} onChange={reload} />}
+          {tab === "Settings" && <Settings profile={profile} onChange={() => { setPhoto((v) => v + 1); reload(); }} />}
         </motion.div>
       </AnimatePresence>
     </div>

@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* Room for the scrollbar is kept, so short and long tabs do not shift or redraw the page. */
+html {
+  scrollbar-gutter: stable;
+}
+
 @theme {
   /* The landing page's colours: white, black, sunset peach. */
   --color-night: #ffffff;
