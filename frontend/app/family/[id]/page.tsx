@@ -27,6 +27,8 @@ function Person() {
   const [people, setPeople] = useState<Profile[]>([]);
   const [tab, setTab] = useState<Tab>("Studio");
   const [error, setError] = useState("");
+  // Counts changes made in Settings, so the photograph is fetched again only then.
+  const [photo, setPhoto] = useState(0);
 
   const reload = useCallback(() => {
     api<Profile>(`/profiles/${id}`).then(setProfile).catch((e) => setError(message(e)));
@@ -45,7 +47,7 @@ function Person() {
   return (
     <div className="space-y-8">
       <div className="group flex flex-wrap items-center gap-4">
-        <Portrait key={tab === "Settings" ? "s" : "p"} id={id} name={profile.display_name} className="size-16 rounded-2xl" />
+        <Portrait version={photo} id={id} name={profile.display_name} className="size-16 rounded-2xl" />
         <div className="mr-auto">
           <h1 className="text-4xl leading-none">{profile.display_name}</h1>
           {profile.description && <p className="text-sm text-gold">{profile.description}</p>}
@@ -56,7 +58,7 @@ function Person() {
           </select>
         )}
       </div>
-      {tab !== "Archive" && <RecentMemories key={tab} profileId={id} onOpen={() => setTab("Archive")} />}
+      <RecentMemories profileId={id} refresh={tab} hidden={tab === "Archive"} onOpen={() => setTab("Archive")} />
       <nav className="sticky top-2 z-30 flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-white/85 p-1.5 ring-1 ring-black/5 backdrop-blur">
         {(Object.keys(TABS) as Tab[]).map((t) => {
           const Icon = TABS[t];
@@ -76,7 +78,7 @@ function Person() {
           {tab === "Ask" && <Ask profile={profile} />}
           {tab === "Keepsakes" && <Keepsakes profile={profile} onChange={reload} />}
           {tab === "Cinema" && <Cinema profile={profile} />}
-          {tab === "Settings" && <Settings profile={profile} onChange={reload} />}
+          {tab === "Settings" && <Settings profile={profile} onChange={() => { setPhoto((v) => v + 1); reload(); }} />}
         </motion.div>
       </AnimatePresence>
     </div>

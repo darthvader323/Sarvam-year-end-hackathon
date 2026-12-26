@@ -5,7 +5,7 @@ import { useState } from "react";
 import { api, message, toPortrait } from "@/lib/api";
 import type { Profile } from "@/lib/types";
 import { TheirVoice } from "./their-voice";
-import { Busy, ErrorNote, PageHead, Portrait } from "./ui";
+import { forgetPhoto, Busy, ErrorNote, PageHead, Portrait } from "./ui";
 
 export function Settings({ profile, onChange }: { profile: Profile; onChange: () => void }) {
   const router = useRouter();
@@ -51,7 +51,7 @@ export function Settings({ profile, onChange }: { profile: Profile; onChange: ()
               disabled={!!busy || !story}
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) act("Saving the photograph…", async () => { await api(`/profiles/${id}/photo`, "POST", await toPortrait(file)); setPhoto((v) => v + 1); });
+                if (file) act("Saving the photograph…", async () => { await api(`/profiles/${id}/photo`, "POST", await toPortrait(file)); forgetPhoto(id); setPhoto((v) => v + 1); });
                 e.target.value = "";
               }}
             />

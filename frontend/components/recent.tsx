@@ -8,7 +8,7 @@ import type { LifeEvent, MemorySummary } from "@/lib/types";
 type Recent = MemorySummary & { when: string | null };
 
 /** This person's three newest memories. Each one opens the archive. */
-export function RecentMemories({ profileId, onOpen }: { profileId: string; onOpen: () => void }) {
+export function RecentMemories({ profileId, refresh, hidden, onOpen }: { profileId: string; refresh: string; hidden: boolean; onOpen: () => void }) {
   const [items, setItems] = useState<Recent[]>([]);
   useEffect(() => {
     Promise.all([
@@ -26,9 +26,10 @@ export function RecentMemories({ profileId, onOpen }: { profileId: string; onOpe
           }),
       ))
       .catch(() => {});
-  }, [profileId]);
+    // The boxes stay on screen while newer ones are fetched.
+  }, [profileId, refresh]);
 
-  if (!items.length) return null;
+  if (hidden || !items.length) return null;
   return (
     <section aria-label="Recently preserved" className="grid gap-3 sm:grid-cols-3">
       {items.map((m) => (
