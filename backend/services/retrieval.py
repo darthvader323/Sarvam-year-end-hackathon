@@ -6,6 +6,7 @@ from typing import Any
 from core.config import Settings
 from core.logging import get_logger
 from repositories.base import DataRepository
+from services.embeddings import EmbeddingService
 from services.mayura import MayuraService, detect_language_simple
 
 logger = get_logger(__name__)
@@ -51,20 +52,47 @@ class RetrievalResult:
     query_language: str
     translated_query: str | None
     candidates: list[RetrievalCandidate] = field(default_factory=list)
+    # Found by meaning: the nearest passages come back even when none is truly about the question.
+    semantic: bool = False
 
 
 class RetrievalService:
-    """Cross-language hybrid memory retrieval (FTS + trigram) with relevance threshold."""
+    """Memory retrieval by meaning (embeddings), with word and spelling matching alongside."""
 
     def __init__(
         self,
         repo: DataRepository,
         mayura: MayuraService,
         settings: Settings,
+        embeddings: EmbeddingService | None = None,
     ) -> None:
         self.repo = repo
         self.mayura = mayura
         self.settings = settings
+        self.embeddings = embeddings
+
+    def _by_meaning(self, profile_id: str, query: str, verified_only: bool) -> list[dict[str, Any]] | None:
+        """Nearest passages by embedding, or None if that search is not available."""
+        if self.embeddings is None:
+            return None
+        try:
+            # Passages are embedded the first time they are searched, so new and edited ones are covered.
+            waiting = self.repo.chunks_without_embedding(profile_id)
+            if waiting:
+                for chunk, vector in zip(waiting, self.embeddings.embed([c["text"] for c in waiting])):
+                    self.repo.set_chunk_embedding(chunk["chunk_id"], vector)
+            return self.repo.match_memory_chunks(
+                profile_id,
+                self.embeddings.embed([query], query=True)[0],
+                limit=self.settings.retrieval_top_k * 2,
+                verified_only=verified_only,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Search by meaning unavailable, matching words instead",
+                extra={"structured": {"exception_type": type(exc).__name__}},
+            )
+            return None
 
     def retrieve(
         self,
@@ -78,8 +106,10 @@ class RetrievalService:
         search_queries = [query]
         translated_query: str | None = None
 
-        # Cross-language retrieval: translate query into archive language when different
-        if query_lang != profile_language and self.settings.sarvam_configured:
+        nearest = self._by_meaning(profile_id, query, verified_only)
+
+        # Word matching needs the question in the archive's language; embeddings do not.
+        if nearest is None and query_lang != profile_language and self.settings.sarvam_configured:
             try:
                 tr = self.mayura.translate(
                     query,
@@ -96,6 +126,8 @@ class RetrievalService:
                 )
 
         best_by_memory: dict[str, dict[str, Any]] = {}
+        for hit in nearest or []:
+            best_by_memory.setdefault(hit["memory_id"], hit)
         for sq in search_queries:
             hits = self.repo.search_memory_chunks(
                 profile_id=profile_id,
@@ -146,4 +178,5 @@ class RetrievalService:
             query_language=query_lang,
             translated_query=translated_query,
             candidates=candidates,
+            semantic=nearest is not None,
         )

@@ -5,15 +5,19 @@ hear an answer backed by the original recording. Built on Sarvam AI.
 
 ## What it does
 
-1. **Studio**: record a story with guided and follow-up questions, then correct
-   and approve the transcript (the original is kept).
+1. **Studio**: record a story with guided and follow-up questions, then correct and approve the
+   transcript (the original is kept). Or take a hands-free interview that reads each question
+   aloud, listens, and follows up on the answer; you approve its memories at the end.
 2. **Archive**: review, search and filter the memories Sarvam 105B extracted.
-3. **Life Graph**: a timeline that marks uncertain dates as uncertain.
-4. **Ask**: type a question, or **talk with the archive** in a continuous spoken
-   conversation with an animated agent. Answers use approved memories only, show
-   their source, and say so when something was never recorded.
-5. **Keepsakes** and **Cinema**: original recordings, or narration with Bulbul v4
-   Pro or a consented cloned voice, always labelled as AI-generated.
+3. **Life Graph**: a constellation of memories, people and places, and a river of life stages.
+   Dates are shown only when they were recorded.
+4. **Talk**: two kinds of conversation, one spoken and one typed.
+   *Talk with them* is an AI portrayal in the first person, in their cloned voice
+   once permitted; it chats freely, and facts about their life come from their
+   memories and approved transcripts. *Check the facts* answers from reviewed
+   material only, shows the source, and says when something was never recorded.
+Each memory in the Archive can also be narrated, with Bulbul v4 Pro or a
+consented cloned voice.
 
 ## Architecture
 
@@ -29,7 +33,8 @@ The browser never sees the Sarvam key or the Supabase service role key.
 
 You need Python 3.12, Node 20.9 or newer, and FFmpeg on your PATH.
 
-1. Run `backend/migrations/001_initial_schema.sql` in the Supabase SQL editor.
+1. Run `backend/migrations/001_initial_schema.sql` and then `002_vector_search.sql`
+   in the Supabase SQL editor.
 2. Copy `backend/.env.example` to `backend/.env`; fill in the Supabase and Sarvam
    values and set `STORAGE_BACKEND=supabase`.
 3. Copy `frontend/.env.example` to `frontend/.env.local`; fill in the Supabase URL

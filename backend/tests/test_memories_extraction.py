@@ -152,7 +152,15 @@ def test_full_recording_transcription_extraction_timeline_and_chat_flow(test_env
     assert hallucinated.json()["data"]["answer_status"] == "insufficient_evidence"
     assert hallucinated.json()["data"]["sources"] == []
 
-    # Completely unrelated query -> insufficient_evidence without calling LLM
+    # Unrelated question: no words match, so the model reads their story and says it is not in there.
+    test_env["llm"].next_chat_response = {
+        "answer": "That story has not been recorded.",
+        "language": "en-IN",
+        "evidence_ids": [],
+        "answer_status": "insufficient_evidence",
+        "confidence": "low",
+        "unknown_information": [],
+    }
     unmatched = client.post(
         f"/api/v1/chat/conversations/{cid}/messages",
         headers=auth_headers("user-1"),

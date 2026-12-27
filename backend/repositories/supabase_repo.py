@@ -473,6 +473,29 @@ class SupabaseRepository:
         ).execute()
         return res.data or []
 
+    def chunks_without_embedding(self, profile_id: str, limit: int = 64) -> list[dict[str, Any]]:
+        res = (
+            self.client.table("memory_chunks")
+            .select("chunk_id, text")
+            .eq("profile_id", profile_id)
+            .is_("embedding", "null")
+            .limit(limit)
+            .execute()
+        )
+        return res.data or []
+
+    def set_chunk_embedding(self, chunk_id: str, embedding: list[float]) -> None:
+        self.client.table("memory_chunks").update({"embedding": str(embedding)}).eq("chunk_id", chunk_id).execute()
+
+    def match_memory_chunks(
+        self, profile_id: str, embedding: list[float], limit: int = 16, verified_only: bool = True
+    ) -> list[dict[str, Any]]:
+        res = self.client.rpc(
+            "match_memory_chunks",
+            {"p_profile_id": profile_id, "p_embedding": str(embedding), "p_limit": limit, "p_verified_only": verified_only},
+        ).execute()
+        return res.data or []
+
     def delete_chunks_for_memory(self, memory_id: str) -> None:
         self.client.table("memory_chunks").delete().eq("memory_id", memory_id).execute()
 

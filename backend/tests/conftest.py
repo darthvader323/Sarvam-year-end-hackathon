@@ -238,6 +238,17 @@ class FakeBulbul:
         )
 
 
+class FakeEmbeddings:
+    """Off unless a test sets ``vectors``: word matching is then what runs."""
+
+    vectors = None
+
+    def embed(self, texts, *, query=False):
+        if self.vectors is None:
+            raise RuntimeError("no embeddings in this test")
+        return [self.vectors(t) for t in texts]
+
+
 @pytest.fixture()
 def test_env():
     settings = Settings(
@@ -258,6 +269,7 @@ def test_env():
     mayura = FakeMayura()
     vc = FakeVoiceCloning()
     bulbul = FakeBulbul()
+    embeddings = FakeEmbeddings()
 
     container = build_container(
         settings,
@@ -265,6 +277,7 @@ def test_env():
         storage=storage,
         saaras=saaras,
         llm=llm,
+        embeddings=embeddings,
         mayura=mayura,
         voice_cloning=vc,
         bulbul=bulbul,
@@ -280,6 +293,8 @@ def test_env():
         "llm": llm,
         "vc": vc,
         "bulbul": bulbul,
+        "embeddings": embeddings,
+        "container": container,
         "settings": settings,
     }
 

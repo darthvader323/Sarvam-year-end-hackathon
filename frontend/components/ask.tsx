@@ -1,12 +1,11 @@
 "use client";
 
-import { AudioLines, ChevronDown, Plus, Send } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { ChevronDown, Plus, Send } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { api, LANGUAGES, message } from "@/lib/api";
+import { api, LANGUAGES, message, replyLanguage } from "@/lib/api";
 import type { Profile, Source, Turn, Voice } from "@/lib/types";
-import { Converse } from "./converse";
-import { ErrorNote, PageHead, Portrait } from "./ui";
+import { ErrorNote } from "./ui";
 import { WavePlayer } from "./wave-player";
 
 const EXAMPLES = [
@@ -55,8 +54,7 @@ function Answer({ turn, open, onToggle }: { turn: Turn; open: boolean; onToggle:
     <motion.div className="space-y-3" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
       <p className="ml-auto w-fit max-w-[85%] rounded-3xl rounded-br-md bg-gold/15 px-4 py-2.5">{turn.question}</p>
       <div className="max-w-[92%] space-y-3 rounded-3xl rounded-bl-md bg-umber/70 px-5 py-4">
-        <p className="font-serif text-xl leading-relaxed">{turn.answer}</p>
-        {turn.status === "insufficient_evidence" && <p className="text-sm text-amber">Not recorded yet — a good question for the next interview.</p>}
+        <p className="font-serif text-lg leading-relaxed">{turn.answer}</p>
         {turn.status === "conflicting_evidence" && <p className="text-sm text-amber">The recordings differ on this.</p>}
         {turn.audioUrl && <WavePlayer src={turn.audioUrl} ai />}
         {turn.sources.length > 0 && (
@@ -81,11 +79,14 @@ export function Ask({ profile }: { profile: Profile }) {
   const [voice, setVoice] = useState("");
   const [voices, setVoices] = useState<Voice[]>([]);
   const [busy, setBusy] = useState("");
-  const [talking, setTalking] = useState(false);
   const [openSources, setOpenSources] = useState("");
   const [error, setError] = useState("");
   const conversation = useRef("");
-  const end = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const toLatest = () => setTimeout(() => list.current?.scrollTo({ top: list.current.scrollHeight, behavior: "smooth" }), 80);
+
+  // Keep the newest message in view.
+  useEffect(() => { toLatest(); }, [turns.length, busy]);
 
   // Pick the last conversation back up where it was left.
   useEffect(() => {
@@ -108,10 +109,9 @@ export function Ask({ profile }: { profile: Profile }) {
       .catch(() => {});
   }, [id]);
 
-  async function send(text: string, spokenLanguage: string | null, aloud: boolean, live = false): Promise<Turn> {
-    const detected = LANGUAGES.find(([code]) => code === spokenLanguage)?.[0];
+  async function send(text: string) {
     // "Auto" answers in the language of the question.
-    const reply = language !== "auto" ? language : detected ?? (/[ऀ-ॿ]/.test(text) ? "hi-IN" : "en-IN");
+    const reply = language !== "auto" ? language : replyLanguage(text, null);
     if (!conversation.current) {
       const created = await api(`/chat/${id}/conversations`, "POST", { title: text.slice(0, 200), response_language: reply });
       conversation.current = created.conversation_id;
@@ -119,24 +119,20 @@ export function Ask({ profile }: { profile: Profile }) {
     const answer = await api(`/chat/conversations/${conversation.current}/messages`, "POST", {
       message: text,
       response_language: reply,
-      generate_audio: aloud && !live,
-      // A spoken conversation starts talking while the voice is still being made.
-      stream_audio: aloud && live,
-      voice_mode: aloud ? (voice ? "cloned" : "preset") : null,
-      voice_profile_id: aloud && voice ? voice : null,
+      generate_audio: speak,
+      voice_mode: speak ? (voice ? "cloned" : "preset") : null,
+      voice_profile_id: speak && voice ? voice : null,
     });
-    const turn: Turn = { id: answer.message_id, question: text, answer: answer.answer, status: answer.answer_status, sources: answer.sources, audioUrl: answer.audio?.audio_url ?? null, speechId: answer.speech_id ?? null };
+    const turn: Turn = { id: answer.message_id, question: text, answer: answer.answer, status: answer.answer_status, sources: answer.sources, audioUrl: answer.audio?.audio_url ?? null };
     setTurns((t) => [...t, turn]);
-    return turn;
   }
 
   async function submit(text: string) {
     if (!text.trim() || busy) return;
     setBusy(text.trim());
     setError("");
-    setTimeout(() => end.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 50);
     try {
-      await send(text.trim(), null, speak);
+      await send(text.trim());
       setQuestion("");
     } catch (e) {
       setError(message(e));
@@ -145,34 +141,35 @@ export function Ask({ profile }: { profile: Profile }) {
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <div className="flex justify-center"><Portrait id={id} name={profile.display_name} className="size-28 rounded-full ring-2 ring-gold/40" /></div>
-      <PageHead eyebrow="Ask my grandparent" title="Ask about their life." sub="Some stories deserve to be heard more than once." />
-
-      <div className="flex flex-col items-center gap-2">
-        <button className="btn px-8 py-3.5 text-base" onClick={() => setTalking(true)}><AudioLines size={18} /> Talk with the archive</button>
-        <p className="text-center text-xs text-sepia">A spoken, continuous conversation. Answers come only from memories you have approved.<br />This is an AI companion, not {profile.display_name}.</p>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-center gap-3">
-        <select className="field !w-auto" aria-label="Answer language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+    // The conversation scrolls inside its own box, so the controls and the question box never leave the screen.
+    <div className="mx-auto flex h-[calc(100svh-13rem)] min-h-96 max-w-2xl flex-col gap-2 max-sm:h-[calc(100svh-17.5rem)]">
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <select className="field !w-auto !py-1.5 !text-xs" aria-label="Answer language" value={language} onChange={(e) => setLanguage(e.target.value)}>
           <option value="auto">Answer in my language</option>
           {LANGUAGES.map(([code, label]) => <option key={code} value={code}>Answer in {label}</option>)}
         </select>
         {voices.length > 0 && (
-          <select className="field !w-auto" aria-label="Voice" value={voice} onChange={(e) => setVoice(e.target.value)}>
+          <select className="field !w-auto !py-1.5 !text-xs" aria-label="Voice" value={voice} onChange={(e) => setVoice(e.target.value)}>
             <option value="">Storyteller voice</option>
             {voices.map((v) => <option key={v.voice_profile_id} value={v.voice_profile_id}>Cloned: {v.display_name}</option>)}
           </select>
         )}
         {turns.length > 0 && (
-          <button className="btn-ghost" onClick={() => { conversation.current = ""; setTurns([]); }}><Plus size={14} /> New conversation</button>
+          <button className="btn-ghost !size-9 !p-0" aria-label="New conversation" title="New conversation" onClick={() => { conversation.current = ""; setTurns([]); }}><Plus size={14} /></button>
         )}
       </div>
 
-      <div className="space-y-6">
+      <div ref={list} role="log" aria-label="Conversation" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-1 py-2">
+        {!turns.length && !busy && (
+          <div className="flex min-h-full flex-col items-center justify-center gap-3 text-center">
+            <p className="font-serif text-2xl text-sepia">Ask about their life.</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {EXAMPLES.map((q) => <button key={q} className="btn-ghost text-xs" onClick={() => submit(q)}>{q}</button>)}
+            </div>
+          </div>
+        )}
         {turns.map((t) => <Answer key={t.id} turn={t} open={openSources === t.id} onToggle={() => setOpenSources(openSources === t.id ? "" : t.id)} />)}
-        {busy && !talking && (
+        {busy && (
           <div className="space-y-3">
             <p className="ml-auto w-fit max-w-[85%] rounded-3xl rounded-br-md bg-gold/15 px-4 py-2.5">{busy}</p>
             <p role="status" aria-label="Looking through their memories" className="flex w-fit gap-1.5 rounded-3xl bg-umber/70 px-5 py-4">
@@ -180,37 +177,16 @@ export function Ask({ profile }: { profile: Profile }) {
             </p>
           </div>
         )}
-        <div ref={end} />
       </div>
 
-      {!turns.length && !busy && (
-        <div className="flex flex-wrap justify-center gap-2">
-          {EXAMPLES.map((q) => <button key={q} className="btn-ghost" onClick={() => submit(q)}>{q}</button>)}
-        </div>
-      )}
       <ErrorNote text={error} />
-      <form onSubmit={(e) => { e.preventDefault(); submit(question); }} className="panel flex flex-wrap items-center gap-3 !p-3">
-        <input className="field min-w-0 flex-1" aria-label="Your question" placeholder="Or type a question…" value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={2000} />
-        <label className="flex items-center gap-2 text-xs text-sepia"><input type="checkbox" className="accent-amber" checked={speak} onChange={(e) => setSpeak(e.target.checked)} /> Read aloud</label>
-        <button className="btn" disabled={!!busy || !question.trim()}><Send size={14} /> Ask</button>
+      <form onSubmit={(e) => { e.preventDefault(); submit(question); }} className="panel flex items-center gap-2 !p-2">
+        <input className="field min-w-0 flex-1" aria-label="Your question" placeholder="Type a question…" value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={2000} />
+        <label className="flex items-center gap-1.5 text-xs text-sepia" title="Read answers aloud"><input type="checkbox" className="accent-amber" checked={speak} onChange={(e) => setSpeak(e.target.checked)} /> <span className="max-sm:sr-only">Read aloud</span></label>
+        <button className="btn" disabled={!!busy || !question.trim()} aria-label="Ask"><Send size={14} /> <span className="max-sm:hidden">Ask</span></button>
       </form>
+      <p className="text-center text-[11px] text-sepia">Answers come only from approved memories. This is an AI companion, not {profile.display_name}.</p>
 
-      <AnimatePresence>
-        {talking && (
-          <Converse
-            profile={profile}
-            turns={turns}
-            ask={(text, spoken) => send(text, spoken, true, true)}
-            onClose={() => setTalking(false)}
-            onViewSources={() => {
-              setTalking(false);
-              const last = turns.at(-1);
-              if (last) setOpenSources(last.id);
-              setTimeout(() => end.current?.scrollIntoView({ block: "end" }), 100);
-            }}
-          />
-        )}
-      </AnimatePresence>
     </div>
   );
 }

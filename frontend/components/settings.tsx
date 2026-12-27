@@ -33,11 +33,13 @@ export function Settings({ profile, onChange }: { profile: Profile; onChange: ()
     act("Saving…", () => api(`/profiles/${id}/consent`, "POST", { consent_type: type, granted: value }));
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="mx-auto max-w-4xl space-y-4">
       <PageHead eyebrow="Settings" title="Their permissions." sub="Nothing is recorded or copied without consent." />
       <ErrorNote text={error} />
       {busy && <Busy text={busy} />}
 
+      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+      <div className="space-y-4">
       <section className="panel flex items-center gap-5">
         <Portrait id={id} name={profile.display_name} version={photo} className="size-24 rounded-2xl" />
         <div className="space-y-2">
@@ -73,6 +75,8 @@ export function Settings({ profile, onChange }: { profile: Profile; onChange: ()
         <p className="text-xs text-sepia">Only tick a box if this person has agreed to it. Removing voice permission deletes any cloned voice.</p>
       </section>
 
+      </div>
+      <div className="space-y-4">
       {cloning && <TheirVoice profile={profile} onChange={onChange} />}
 
       <section className="panel space-y-3">
@@ -92,6 +96,8 @@ export function Settings({ profile, onChange }: { profile: Profile; onChange: ()
           Delete this profile
         </button>
       </section>
+      </div>
+      </div>
     </div>
   );
 }

@@ -3,7 +3,7 @@
 import { AudioLines } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useState } from "react";
-import { api, LANGUAGES } from "@/lib/api";
+import { api, replyLanguage } from "@/lib/api";
 import type { Profile, Turn, Voice } from "@/lib/types";
 import { Converse } from "./converse";
 import { TheirVoice } from "./their-voice";
@@ -18,8 +18,7 @@ export function Companion({ profile, onChange }: { profile: Profile; onChange: (
   const voice = voices.find((v) => v.status === "approved");
 
   async function ask(text: string, spokenLanguage: string | null): Promise<Turn> {
-    const detected = LANGUAGES.find(([code]) => code === spokenLanguage)?.[0];
-    const language = detected ?? (/[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN");
+    const language = replyLanguage(text, spokenLanguage);
     const reply = await api(`/chat/${profile.profile_id}/companion`, "POST", {
       message: text,
       history: turns.slice(-6).flatMap((t) => [{ role: "user", content: t.question }, { role: "assistant", content: t.answer.slice(0, 2000) }]),
@@ -36,9 +35,9 @@ export function Companion({ profile, onChange }: { profile: Profile; onChange: (
 
   return (
     <div className="space-y-5">
-      <section className="panel flex flex-col items-center gap-4 text-center">
-        <TwoEyes state="idle" size="min(220px, 56vw)" />
-        <h2 className="text-4xl">Talk with {name}</h2>
+      <section className="panel flex flex-col items-center gap-3 text-center !p-5">
+        <TwoEyes state="idle" size="min(150px, 40vw, 17svh)" />
+        <h2 className="text-3xl">Talk with {name}</h2>
         <p className="max-w-md text-sm text-sepia">
           An AI portrayal built from their memories. It chats like a person would, so some of what it says is filled in and is not their words.
         </p>
@@ -46,7 +45,8 @@ export function Companion({ profile, onChange }: { profile: Profile; onChange: (
         <p className="text-xs text-sepia">{voice ? "Speaks in their cloned voice." : "Speaks in a storyteller voice until theirs is ready."}</p>
       </section>
 
-      <TheirVoice profile={profile} onChange={onChange} onVoices={setVoices} />
+      {/* Not shown here (it lives in Settings), but it finds their voice, and copies it if there is none yet. */}
+      <div hidden><TheirVoice profile={profile} onChange={onChange} onVoices={setVoices} /></div>
 
       <AnimatePresence>
         {talking && (
@@ -54,7 +54,6 @@ export function Companion({ profile, onChange }: { profile: Profile; onChange: (
             profile={profile}
             turns={turns}
             ask={ask}
-            typed
             heading={`AI portrayal of ${name} — not really them`}
             intro="Say hello, ask about their life, or just tell them about your day."
             onClose={() => setTalking(false)}

@@ -5,6 +5,9 @@ html {
   scrollbar-gutter: stable;
 }
 
+/* A laptop screen with little height to spare. */
+@custom-variant short (@media (max-height: 800px));
+
 @theme {
   /* The landing page's colours: white, black, sunset peach. */
   --color-night: #ffffff;
@@ -46,21 +49,104 @@ h1, h2, h3 { font-family: var(--font-serif); font-weight: 400; }
   .eyebrow { @apply text-[11px] uppercase tracking-[0.35em] text-gold; }
 }
 
-.kenburns { animation: kenburns 30s ease-in-out infinite alternate; }
-@keyframes kenburns { from { transform: scale(1); } to { transform: scale(1.12); } }
 .shimmer { animation: shimmer 1.8s ease-in-out infinite; }
 @keyframes shimmer { 50% { opacity: 0.35; } }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .kenburns, .shimmer { animation: none; }
+  .shimmer { animation: none; }
 }
 
 
-/* Film frames stay dark, so their captions need light colours. */
-.on-dark { --color-ivory: #ffffff; --color-gold: #f8a68e; --color-sepia: #d4d4d4; --color-amber: #f8a68e; }
 
 /* Dashboard card without a photograph: peach, dark text, initial lifted clear of the name. */
 .card-portrait:not(:has(img)) > span { padding-bottom: 3.5rem; font-size: 2em; }
 .card-portrait:not(:has(img)) + div { background: none; }
 .card-portrait:not(:has(img)) + div * { color: #171717; }
+
+/* Dropdowns. Browsers that allow it also get a styled open list; the rest keep their own. */
+select.field {
+  appearance: none;
+  cursor: pointer;
+  border: 0;
+  border-radius: 9999px;
+  padding: 0.7rem 2.75rem 0.7rem 1.25rem;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23171717' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 1rem center / 1rem;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.1), 0 8px 20px -14px rgb(0 0 0 / 0.35);
+  transition: box-shadow 0.2s;
+}
+select.field:hover { box-shadow: 0 0 0 1px rgb(0 0 0 / 0.28), 0 10px 22px -14px rgb(0 0 0 / 0.4); }
+select.field:focus-visible { outline: none; box-shadow: 0 0 0 2px #171717; }
+
+@supports (appearance: base-select) {
+  select.field,
+  select.field::picker(select) { appearance: base-select; }
+
+  select.field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 0;
+    padding-right: 1.1rem;
+    background-image: none;
+    line-height: 1.25rem;
+  }
+  select.field::picker-icon {
+    content: "";
+    width: 0.45rem;
+    height: 0.45rem;
+    margin-bottom: 0.2rem;
+    border: solid #171717;
+    border-width: 0 2px 2px 0;
+    rotate: 45deg;
+    transition: rotate 0.2s, margin 0.2s;
+  }
+  select.field:open::picker-icon { rotate: 225deg; margin-bottom: -0.2rem; }
+
+  select.field::picker(select) {
+    min-width: anchor-size(width);
+    max-height: min(20rem, 60vh);
+    margin-block: 0.4rem;
+    overflow-y: auto;
+    border: 0;
+    border-radius: 1.25rem;
+    padding: 0.4rem;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 24px 50px -20px rgb(0 0 0 / 0.3);
+    scrollbar-width: thin;
+    opacity: 0;
+    translate: 0 -0.4rem;
+    transition: opacity 0.18s, translate 0.18s, overlay 0.18s allow-discrete, display 0.18s allow-discrete;
+  }
+  select.field:open::picker(select) { opacity: 1; translate: 0 0; }
+  @starting-style {
+    select.field:open::picker(select) { opacity: 0; translate: 0 -0.4rem; }
+  }
+
+  select.field option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    min-height: 0;
+    border-radius: 0.8rem;
+    padding: 0.6rem 0.9rem;
+    color: #171717;
+    cursor: pointer;
+    outline: none;
+  }
+  select.field option:hover,
+  select.field option:focus-visible { background: #f5f5f5; }
+  select.field option:checked { background: #fdeae4; font-weight: 600; }
+  select.field option::checkmark { order: 1; content: "✓"; color: #171717; }
+}
+
+/* Slim peach scrollbars everywhere, without the browser's arrows. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: rgb(248 166 142 / 0.55) content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #f8a68e; }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: rgb(248 166 142 / 0.55) transparent; }
+}

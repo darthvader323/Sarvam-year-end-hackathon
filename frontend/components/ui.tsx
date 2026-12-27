@@ -57,12 +57,13 @@ export function Words({ text, delay = 0, className }: { text: string; delay?: nu
   );
 }
 
-export function PageHead({ eyebrow, title, sub }: { eyebrow: string; title: string; sub: string }) {
+export function PageHead({ eyebrow, title, sub, side }: { eyebrow: string; title: string; sub: string; side?: boolean }) {
   return (
-    <Reveal className="text-center">
+    // `side`: left-aligned where the heading has a column of its own.
+    <Reveal className={side ? "text-center lg:text-left" : "text-center"}>
       <p className="eyebrow">{eyebrow}</p>
-      <h2 className="mt-3 text-4xl sm:text-5xl">{title}</h2>
-      <p className="mx-auto mt-3 max-w-xl text-sepia">{sub}</p>
+      <h2 className="mt-1 text-3xl sm:text-4xl">{title}</h2>
+      <p className={`mx-auto mt-1 max-w-xl text-sm text-sepia ${side ? "lg:mx-0" : ""}`}>{sub}</p>
     </Reveal>
   );
 }
@@ -140,8 +141,8 @@ export function Shell({ children, fit }: { children: React.ReactNode; fit?: bool
 
   return (
     <div className="min-h-svh overflow-x-clip">
-      <div className={fit ? "mx-auto flex min-h-svh max-w-5xl flex-col px-4 pb-5" : "relative z-10 mx-auto max-w-5xl px-4 pb-24"}>
-        <header className="relative z-10 flex items-center justify-between gap-3 py-5">
+      <div className={fit ? "mx-auto flex min-h-svh max-w-5xl flex-col px-4 pb-5" : "relative z-10 mx-auto max-w-5xl px-4 pb-6"}>
+        <header className="relative z-10 flex items-center justify-between gap-3 py-3">
           <Link href="/family" className="font-serif text-xl tracking-wide text-gold">The Last Human</Link>
           <div className="flex items-center gap-3">
             <span className="hidden text-xs text-sepia sm:inline">{email}</span>

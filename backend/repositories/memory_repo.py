@@ -482,6 +482,34 @@ class InMemoryRepository:
             return results
 
     # ---- Memory Chunks ----
+    def chunks_without_embedding(self, profile_id: str, limit: int = 64) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                copy.deepcopy(c) for c in self.memory_chunks
+                if c["profile_id"] == profile_id and not c.get("embedding")
+            ][:limit]
+
+    def set_chunk_embedding(self, chunk_id: str, embedding: list[float]) -> None:
+        with self._lock:
+            for c in self.memory_chunks:
+                if c["chunk_id"] == chunk_id:
+                    c["embedding"] = embedding
+
+    def match_memory_chunks(
+        self, profile_id: str, embedding: list[float], limit: int = 16, verified_only: bool = True
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            hits = []
+            for c in self.memory_chunks:
+                memory = self.memories.get(c["memory_id"]) or {}
+                if c["profile_id"] != profile_id or not c.get("embedding"):
+                    continue
+                if verified_only and memory.get("verification_status") != "verified":
+                    continue
+                score = sum(a * b for a, b in zip(embedding, c["embedding"]))
+                hits.append({**copy.deepcopy(c), "score": score})
+            return sorted(hits, key=lambda h: h["score"], reverse=True)[:limit]
+
     def create_memory_chunks(self, chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         with self._lock:
             created = []

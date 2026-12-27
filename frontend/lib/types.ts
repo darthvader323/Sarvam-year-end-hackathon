@@ -86,3 +86,11 @@ export type Turn = {
   /** A reply still to be spoken, streamed while it is generated. */
   speechId?: string | null;
 };
+
+export type InterviewCategory = {
+  id: string;
+  name: string;
+  description: string;
+  starter_question_hi: string;
+  starter_question_en: string;
+};

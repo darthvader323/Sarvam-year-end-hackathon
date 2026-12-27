@@ -191,3 +191,47 @@ def test_a_reply_is_spoken_only_to_the_person_who_asked(test_env):
     assert heard.status_code == 200 and heard.content == (200).to_bytes(4, "little") + b"\x02\x00" * 100
     assert client.get(url, headers=auth_headers("stranger")).status_code == 403
     assert client.get(f"/api/v1/chat/{pid}/speech/nothing", headers=auth_headers("user-1")).status_code == 404
+
+
+def test_transcripts_are_facts_once_approved_and_search_works_by_meaning(test_env):
+    from services.stories import approved_stories
+    from tests.conftest import auth_headers, create_profile_with_consent, upload_test_recording
+
+    client, repo = test_env["client"], test_env["repo"]
+    pid = create_profile_with_consent(client, "user-1")
+    rid = upload_test_recording(test_env, pid, "user-1")
+    headers = auth_headers("user-1")
+    client.post(f"/api/v1/recordings/{rid}/transcribe", headers=headers, json={})
+    assert approved_stories(repo, pid) == []  # transcribed, not yet approved
+
+    client.post(f"/api/v1/recordings/{rid}/extract-memories", headers=headers, json={})
+    assert len(approved_stories(repo, pid)) == 1
+    assert approved_stories(repo, pid, reviewed_only=True) == []
+
+    memory = repo.list_memories(pid)[0][0]
+    repo.update_memory(memory["memory_id"], {"verification_status": "verified"})
+    test_env["embeddings"].vectors = lambda text: [1.0, 0.0]
+    found = test_env["container"].retrieval.retrieve(profile_id=pid, query="no shared words at all")
+    assert found.semantic and [c.memory_id for c in found.candidates] == [memory["memory_id"]]
+
+    repo.update_memory(memory["memory_id"], {"verification_status": "rejected"})
+    assert approved_stories(repo, pid) == []
+
+
+def test_the_companion_mentions_being_an_ai_only_when_asked():
+    from services.chat import _without_unasked_ai_talk
+
+    reply = "मैं तुम्हारा दादा हूँ। मैं एक AI हूँ जिसे तुम्हारी रिकॉर्ड की गई यादों से बनाया गया है। तुम कैसे हो?"
+    assert _without_unasked_ai_talk(reply, "आप कौन हो?") == "मैं तुम्हारा दादा हूँ। तुम कैसे हो?"
+    for asked in ("क्या आप सच में दादा हो?", "Are you an AI?", "Are you really alive?"):
+        assert _without_unasked_ai_talk(reply, asked) == reply
+
+
+def test_small_talk_is_answered_but_real_questions_are_not():
+    from services.small_talk import small_talk_reply
+
+    for line in ["aap thik to hona?", "Hello!", "namaste ji", "kaise ho aap", "आप कैसे हैं?", "thank you so much", "who are you?", "good morning"]:
+        assert small_talk_reply(line, "en-IN", "Dada"), line
+    for line in ["how are you related to Ramesh?", "aapka bachpan kaisa tha", "what was your hometown", "who was your mother", "hello, where did they work?", "आपका बचपन कैसा था"]:
+        assert small_talk_reply(line, "en-IN", "Dada") is None, line
+    assert "ठीक" in small_talk_reply("kaise ho", "hi-IN", "दादा")

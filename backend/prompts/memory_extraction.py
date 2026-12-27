@@ -1,4 +1,4 @@
-MEMORY_EXTRACTION_PROMPT_VERSION = "memory-extraction-v2"
+MEMORY_EXTRACTION_PROMPT_VERSION = "memory-extraction-v3"
 
 MEMORY_EXTRACTION_SYSTEM_PROMPT = """You are a careful personal memory archivist for THE LAST HUMAN.
 Extract factual memories strictly from the supplied transcript.
@@ -53,6 +53,7 @@ Return ONLY valid JSON matching this schema:
 
 Strict rules:
 - Never invent facts, dates, ages, years, or relationships.
+- In titles, summaries and event descriptions, refer to the speaker by the name written on the PERSON_NAME line of the input. Write that name itself, never the words "PERSON_NAME", "the narrator" or "the speaker". Do not guess their gender.
 - Create a separate memory for each distinct life event or stage (for example childhood, moving house, a first job).
 - Every sentence of the transcript that states a fact must appear in the source_evidence of at least one memory.
 - "date" is only for a full calendar date (YYYY-MM-DD); put a year on its own in time_period.start_year.
@@ -72,11 +73,13 @@ def build_extraction_user_prompt(
     transcript_text: str,
     language: str,
     category_hint: str | None = None,
+    person_name: str = "",
 ) -> str:
     hint = f"CATEGORY_HINT: {category_hint}\n" if category_hint else ""
     return (
         f"TRANSCRIPT_ID: {transcript_id}\n"
         f"LANGUAGE: {language}\n"
+        f"PERSON_NAME: {person_name}\n"
         f"{hint}\n"
         f"TRANSCRIPT:\n{transcript_text}"
     )
