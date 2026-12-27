@@ -106,23 +106,25 @@ export async function toWav(blob: Blob, maxSeconds = Infinity): Promise<{ wav: B
 
 /** Create a recording, upload the audio straight to private storage and confirm it. */
 export async function uploadRecording(
-  wav: Blob,
+  audio: Blob,
   details: Record<string, unknown>,
+  mimeType?: string,
 ): Promise<string> {
-  const rec = await api("/recordings", "POST", { ...details, mime_type: "audio/wav" });
+  const contentType = mimeType || audio.type || "audio/wav";
+  const rec = await api("/recordings", "POST", { ...details, mime_type: contentType });
   const upload = await api(`/recordings/${rec.recording_id}/upload-url`, "POST", {
-    mime_type: "audio/wav",
-    file_size_bytes: wav.size,
+    mime_type: contentType,
+    file_size_bytes: audio.size,
   });
   const put = await fetch(upload.upload_url, {
     method: "PUT",
-    headers: { "Content-Type": "audio/wav" },
-    body: wav,
+    headers: { "Content-Type": contentType },
+    body: audio,
   });
   if (!put.ok) throw new Error("The audio could not be uploaded. Please try again.");
   await api(`/recordings/${rec.recording_id}/complete-upload`, "POST", {
     storage_path: upload.storage_path,
-    file_size_bytes: wav.size,
+    file_size_bytes: audio.size,
   });
   return rec.recording_id;
 }

@@ -7,13 +7,60 @@ import { message, toWav } from "@/lib/api";
 import { ErrorNote } from "./ui";
 import { WavePlayer } from "./wave-player";
 
-export type Clip = { wav: Blob; seconds: number; url: string };
+export type Clip = {
+  wav: Blob;
+  seconds: number | null;
+  url: string;
+  mimeType: string;
+  fileName?: string;
+};
 type State = "idle" | "recording" | "paused" | "done";
 
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const ACCEPTED_EXTENSIONS = new Set(["mp3", "m4a", "wav", "ogg"]);
+const MIME_BY_EXT: Record<string, string> = {
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+};
+const ALLOWED_UPLOAD_MIMES = new Set([
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/x-m4a",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/wave",
+  "audio/ogg",
+]);
 
-/** Record from the microphone, or pick an audio file. Hands back a WAV clip. */
-export function Recorder({ onClip, onState, disabled }: { onClip: (clip: Clip | null) => void; onState?: (state: State) => void; disabled?: boolean }) {
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const formatSize = (bytes: number) =>
+  bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+function inferMimeType(blob: Blob, fileName?: string): string {
+  const ext = fileName?.split(".").pop()?.toLowerCase() ?? "";
+  if (ext && MIME_BY_EXT[ext]) return MIME_BY_EXT[ext];
+  const raw = blob.type.split(";")[0].trim().toLowerCase();
+  if (raw === "audio/mp3") return "audio/mpeg";
+  if (raw === "audio/x-m4a" || raw === "audio/m4a") return "audio/mp4";
+  if (raw === "audio/x-wav" || raw === "audio/wave") return "audio/wav";
+  if (ALLOWED_UPLOAD_MIMES.has(raw)) return raw;
+  return "audio/wav";
+}
+
+/** Record from the microphone, or upload an audio file (.mp3, .m4a, .wav, .ogg). */
+export function Recorder({
+  onClip,
+  onState,
+  disabled,
+}: {
+  onClip: (clip: Clip | null) => void;
+  onState?: (state: State) => void;
+  disabled?: boolean;
+}) {
   const [state, setStateValue] = useState<State>("idle");
   const [seconds, setSeconds] = useState(0);
   const [clip, setClip] = useState<Clip | null>(null);
@@ -22,8 +69,16 @@ export function Recorder({ onClip, onState, disabled }: { onClip: (clip: Clip | 
   const context = useRef<AudioContext | null>(null);
   const bars = useRef<HTMLDivElement>(null);
   const halo = useRef<HTMLSpanElement>(null);
+  const urlRef = useRef<string | null>(null);
 
   const setState = (next: State) => { setStateValue(next); onState?.(next); };
+
+  const revokeUrl = () => {
+    if (urlRef.current) {
+      URL.revokeObjectURL(urlRef.current);
+      urlRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (state !== "recording") return;
@@ -31,10 +86,11 @@ export function Recorder({ onClip, onState, disabled }: { onClip: (clip: Clip | 
     return () => clearInterval(timer);
   }, [state]);
 
-  // Release the microphone if the user leaves mid-recording.
+  // Release the microphone and preview URL if the user leaves mid-recording.
   useEffect(() => () => {
     recorder.current?.stream.getTracks().forEach((t) => t.stop());
     context.current?.close().catch(() => {});
+    revokeUrl();
   }, []);
 
   /** Draw the loudness of the microphone as it comes in. */
@@ -63,14 +119,47 @@ export function Recorder({ onClip, onState, disabled }: { onClip: (clip: Clip | 
     draw();
   }
 
-  async function finish(blob: Blob) {
+  async function finish(blob: Blob, fileName?: string) {
+    setError("");
+    if (blob.size > MAX_UPLOAD_BYTES) {
+      setError("That file is larger than 50 MB. Please choose a shorter or compressed audio file.");
+      setState("idle");
+      return;
+    }
+
+    if (fileName) {
+      const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+      const rawMime = blob.type.split(";")[0].trim().toLowerCase();
+      if (!ACCEPTED_EXTENSIONS.has(ext) && !ALLOWED_UPLOAD_MIMES.has(rawMime)) {
+        setError("Unsupported file type. Please choose an .mp3, .m4a, .wav, or .ogg audio file.");
+        setState("idle");
+        return;
+      }
+    }
+
     try {
       const converted = await toWav(blob);
-      const next = { ...converted, url: URL.createObjectURL(converted.wav) };
+      revokeUrl();
+      const url = URL.createObjectURL(converted.wav);
+      urlRef.current = url;
+      const next: Clip = { ...converted, url, mimeType: "audio/wav", fileName };
       setClip(next);
       setState("done");
       onClip(next);
     } catch {
+      // WhatsApp .ogg Opus or large .m4a/.mp3 files may fail browser decoding;
+      // upload the raw file directly so backend FFmpeg + Saaras can handle it.
+      if (fileName) {
+        const mimeType = inferMimeType(blob, fileName);
+        revokeUrl();
+        const url = URL.createObjectURL(blob);
+        urlRef.current = url;
+        const next: Clip = { wav: blob, seconds: null, url, mimeType, fileName };
+        setClip(next);
+        setState("done");
+        onClip(next);
+        return;
+      }
       setError("That audio could not be read. Try recording again or choose another file.");
       setState("idle");
     }
@@ -99,6 +188,7 @@ export function Recorder({ onClip, onState, disabled }: { onClip: (clip: Clip | 
   }
 
   function reset() {
+    revokeUrl();
     setClip(null);
     setState("idle");
     setSeconds(0);
@@ -127,7 +217,11 @@ export function Recorder({ onClip, onState, disabled }: { onClip: (clip: Clip | 
             </motion.button>
           </div>
           <p role="status" className="text-xs uppercase tracking-[0.25em] text-sepia">
-            {state === "recording" ? "Recording" : state === "paused" ? "Paused" : "Tap to record"}
+            {state === "recording"
+              ? "Recording — tap Stop when finished"
+              : state === "paused"
+                ? "Paused — tap Stop when finished or Resume"
+                : "Tap to record"}
           </p>
         </>
       )}
@@ -137,23 +231,42 @@ export function Recorder({ onClip, onState, disabled }: { onClip: (clip: Clip | 
           <div ref={bars} aria-hidden className="flex h-16 w-full max-w-md items-center justify-center gap-[3px]">
             {Array.from({ length: 48 }, (_, i) => <span key={i} className="w-1 rounded-full bg-peach" style={{ height: "6%" }} />)}
           </div>
-          {state === "recording" ? (
-            <button className="btn-ghost" onClick={() => { recorder.current?.pause(); setState("paused"); }}><Pause size={14} /> Pause</button>
-          ) : (
-            <button className="btn-ghost" onClick={() => { recorder.current?.resume(); setState("recording"); }}><Play size={14} /> Resume</button>
-          )}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {state === "recording" ? (
+              <button className="btn-ghost" onClick={() => { recorder.current?.pause(); setState("paused"); }}><Pause size={14} /> Pause</button>
+            ) : (
+              <button className="btn-ghost" onClick={() => { recorder.current?.resume(); setState("recording"); }}><Play size={14} /> Resume</button>
+            )}
+            <button className="btn" onClick={() => recorder.current?.stop()}><Square size={14} fill="currentColor" /> Stop &amp; finish</button>
+          </div>
         </>
       )}
       {state === "idle" && (
-        <label className="btn-ghost">
-          <Upload size={14} /> or choose a file
-          <input type="file" accept="audio/*" disabled={disabled} className="sr-only" onChange={(e) => e.target.files?.[0] && finish(e.target.files[0])} />
+        <label className="btn-ghost cursor-pointer">
+          <Upload size={14} /> Upload audio (.mp3, .m4a, .wav, .ogg)
+          <input
+            type="file"
+            accept=".mp3,.m4a,.wav,.ogg,audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/x-wav,audio/ogg"
+            disabled={disabled}
+            className="sr-only"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) finish(file, file.name);
+              e.target.value = "";
+            }}
+          />
         </label>
       )}
       {state === "done" && clip && (
         <div className="w-full max-w-md space-y-3">
+          {clip.fileName && (
+            <p className="truncate text-center text-xs text-sepia">
+              {clip.fileName} · {formatSize(clip.wav.size)}
+              {clip.seconds != null ? ` · ${clock(clip.seconds)}` : " · raw upload"}
+            </p>
+          )}
           <WavePlayer src={clip.url} />
-          <button className="btn-ghost mx-auto flex" onClick={reset} disabled={disabled}><RotateCcw size={14} /> Record again</button>
+          <button className="btn-ghost mx-auto flex" onClick={reset} disabled={disabled}><RotateCcw size={14} /> Choose or record again</button>
         </div>
       )}
     </div>

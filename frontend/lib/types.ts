@@ -86,3 +86,32 @@ export type Turn = {
   /** A reply still to be spoken, streamed while it is generated. */
   speechId?: string | null;
 };
+
+export type InterviewCategory = {
+  id: string;
+  name: string;
+  description: string;
+  starter_question_hi: string;
+  starter_question_en: string;
+};
+
+export type InterviewMessage = {
+  message_id?: string;
+  role: "question" | "answer" | string;
+  content: string;
+  language?: string;
+  is_follow_up?: boolean;
+  sequence_number: number;
+  recording_id?: string | null;
+};
+
+export type InterviewDetail = {
+  interview_id: string;
+  profile_id: string;
+  category: string;
+  language: string;
+  status: "active" | "completed" | string;
+  messages: InterviewMessage[];
+  completed_at?: string | null;
+  created_at: string;
+};
