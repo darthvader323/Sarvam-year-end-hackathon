@@ -37,6 +37,7 @@ def start_interview(
         category=body.category,
         language=body.language,
         created_by=user.user_id,
+        question=body.question,
     )
     return ok(
         {

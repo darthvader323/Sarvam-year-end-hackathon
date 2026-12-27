@@ -75,7 +75,7 @@ export function TheirVoice({ profile, onChange, onVoices }: { profile: Profile; 
   }, [id, load]);
 
   useEffect(() => {
-    if (tried.current || copying(id) || !cloning || voices === null || recordings === null) return;
+    if (profile.role !== "owner" || tried.current || copying(id) || !cloning || voices === null || recordings === null) return;
     if (live.some((v) => v.status === "approved")) return;
     const ready = live.find((v) => v.status === "ready");
     if (ready) {

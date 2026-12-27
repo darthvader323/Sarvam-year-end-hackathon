@@ -48,7 +48,10 @@ export default function Login() {
     }
     const { data, error } = mode === "in" ? await supabase.auth.signInWithPassword({ email, password }) : await supabase.auth.signUp({ email, password });
     setBusy(false);
-    if (error) setError(error.message);
+    // With email confirmation on, Supabase reports an existing account as a user with no sign-in methods.
+    const taken = mode === "up" && (error ? /already (been )?registered|already exists/i.test(error.message) : data.user?.identities?.length === 0);
+    if (taken) setError("An account with this email already exists. Sign in instead, or reset your password.");
+    else if (error) setError(error.message);
     else if (data.session) router.replace("/family");
     else setNote("Check your email to confirm your account, then sign in.");
   }

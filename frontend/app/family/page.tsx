@@ -7,6 +7,7 @@ import { Instrument_Serif } from "next/font/google";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { HandsBackdrop } from "@/components/hands-hero";
+import { Invitations } from "@/components/invitations";
 import { Preserving } from "@/components/preserving";
 import { ErrorNote, Modal, Portrait, Shell, Skeleton } from "@/components/ui";
 import { api, LANGUAGES, message, supabase, toPortrait } from "@/lib/api";
@@ -26,7 +27,7 @@ function Family() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     (async () => {
       // Show what was there last time at once, then refresh it.
       const { data } = await supabase.auth.getSession();
@@ -38,6 +39,7 @@ function Family() {
       sessionStorage.setItem(key, JSON.stringify(list));
     })().catch((e) => { setError(message(e)); setPeople((now) => now ?? []); });
   }, []);
+  useEffect(load, [load]);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -73,6 +75,7 @@ function Family() {
         </button>
       </section>
       {!adding && <ErrorNote text={error} />}
+      <Invitations onJoined={load} />
 
       {busy && <Preserving name={name.trim()} />}
 
@@ -103,10 +106,10 @@ function Family() {
         <h2 id="family-title" className={`text-center text-3xl ${display.className}`}>Your Family Stories</h2>
         {people === null && <Skeleton rows={1} />}
         {people?.length === 0 && <p className="text-center text-sm text-neutral-500">No one here yet. Add the first person whose stories you want to keep.</p>}
-        <div className="flex snap-x justify-center-safe gap-4 overflow-x-auto px-1 pb-1 pt-1">
+        <div className="flex snap-x flex-col gap-4 px-1 pt-1 pb-1 sm:flex-row sm:justify-center-safe sm:overflow-x-auto">
           {people?.map((p, i) => (
             <motion.div key={p.profile_id} className="shrink-0 snap-start" initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.1, duration: 0.6 }}>
-              <Link href={`/family/${p.profile_id}`} className="group relative block aspect-4/5 h-[clamp(8.5rem,27svh,19rem)] overflow-hidden rounded-3xl ring-1 ring-black/10 transition duration-300 hover:-translate-y-1 hover:shadow-xl">
+              <Link href={`/family/${p.profile_id}`} className="group relative block aspect-4/3 w-full overflow-hidden sm:aspect-4/5 sm:h-[clamp(8.5rem,27svh,19rem)] sm:w-auto rounded-3xl ring-1 ring-black/10 transition duration-300 hover:-translate-y-1 hover:shadow-xl">
                 <Portrait id={p.profile_id} name={p.display_name} className="card-portrait h-full w-full text-4xl" />
                 <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/85 to-transparent p-4 pt-12 text-white">
                   <h3 className={`text-2xl leading-none ${display.className}`}>{p.display_name}</h3>

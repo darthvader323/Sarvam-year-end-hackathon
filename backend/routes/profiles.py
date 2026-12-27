@@ -113,6 +113,7 @@ def get_profile(
             "memory_count": container.repo.count_profile_memories(profile_id),
             "recording_count": container.repo.count_profile_recordings(profile_id),
             "consents": container.repo.get_latest_consents(profile_id),
+            "role": role,
             "family_members": members,
             "created_at": profile["created_at"],
             "updated_at": profile["updated_at"],

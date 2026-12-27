@@ -31,6 +31,24 @@ export function WavePlayer({ src, ai, start, autoPlay }: { src: string; ai?: boo
   const [seconds, setSeconds] = useState(NaN);
   const [at, setAt] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [playError, setPlayError] = useState("");
+
+  useEffect(() => {
+    setAutoplayBlocked(false);
+    setPlayError("");
+    if (autoPlay && src && audio.current) {
+      audio.current.play().catch((err) => {
+        if (err instanceof DOMException && err.name === "NotAllowedError") {
+          setAutoplayBlocked(true);
+        } else if (err instanceof DOMException && err.name === "AbortError") {
+          // Normal when source changes or element unmounts quickly.
+        } else {
+          setPlayError("Audio could not be played in this browser.");
+        }
+      });
+    }
+  }, [src, autoPlay]);
 
   useEffect(() => {
     let live = true;
@@ -58,7 +76,22 @@ export function WavePlayer({ src, ai, start, autoPlay }: { src: string; ai?: boo
           type="button"
           aria-label={playing ? "Pause" : "Play"}
           className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-full bg-gold text-night transition hover:shadow-[0_0_20px_rgb(248_166_142/0.5)]"
-          onClick={() => (playing ? audio.current?.pause() : audio.current?.play())}
+          onClick={() => {
+            if (!audio.current || !src) return;
+            if (playing) {
+              audio.current.pause();
+            } else {
+              setPlayError("");
+              audio.current.play().catch((err) => {
+                if (err instanceof DOMException && err.name === "AbortError") return;
+                setPlayError(
+                  err instanceof DOMException && err.name === "NotAllowedError"
+                    ? "Playback was blocked by the browser. Please click play again."
+                    : "Audio could not be loaded. Wait a moment or try reloading the recording.",
+                );
+              });
+            }
+          }}
         >
           {playing ? <Pause size={16} /> : <Play size={16} />}
         </button>
@@ -82,11 +115,21 @@ export function WavePlayer({ src, ai, start, autoPlay }: { src: string; ai?: boo
           autoPlay={autoPlay}
           preload="metadata"
           onLoadedMetadata={(e) => { if (start != null) e.currentTarget.currentTime = start; }}
-          onPlay={() => setPlaying(true)}
+          onPlay={() => { setPlaying(true); setAutoplayBlocked(false); setPlayError(""); }}
           onPause={() => setPlaying(false)}
+          onError={() => {
+            setPlaying(false);
+            if (src) setPlayError("Audio could not be loaded. The link may have expired or the format is unsupported.");
+          }}
           onTimeUpdate={(e) => setAt(e.currentTarget.currentTime)}
         />
       </div>
+      {autoplayBlocked && !playing && !playError && (
+        <p className="mt-1.5 pl-3 text-xs text-amber">Tap play to listen.</p>
+      )}
+      {playError && (
+        <p className="mt-1.5 pl-3 text-xs text-red-600">{playError}</p>
+      )}
       {ai !== undefined && (
         <p className="mt-1.5 flex items-center gap-1.5 pl-3 text-[11px] text-sepia">
           {ai ? <><Sparkles size={11} className="text-amber" /> AI-generated voice — not an original recording.</> : "Original recording"}

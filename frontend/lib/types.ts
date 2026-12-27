@@ -1,7 +1,11 @@
 /** A permission nobody has answered yet is also listed, as not granted and with no `revoked_at`. */
 export type Consent = { consent_type: string; granted: boolean; revoked_at?: string | null };
 
+export type Role = "owner" | "editor" | "viewer";
+
 export type Profile = {
+  /** What the signed-in person may do with this archive. */
+  role?: Role;
   profile_id: string;
   display_name: string;
   preferred_language: string;
@@ -85,4 +89,12 @@ export type Turn = {
   audioUrl: string | null;
   /** A reply still to be spoken, streamed while it is generated. */
   speechId?: string | null;
+};
+
+export type InterviewCategory = {
+  id: string;
+  name: string;
+  description: string;
+  starter_question_hi: string;
+  starter_question_en: string;
 };

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Body, Depends, Query, Response, status
 from fastapi.responses import StreamingResponse
 
 from core.deps import AppContainer, get_container, require_profile_access
-from core.errors import BadRequestError, NotFoundError, PayloadTooLargeError
+from core.errors import ForbiddenError, BadRequestError, NotFoundError, PayloadTooLargeError
 from core.responses import ok, paginated
 from core.security import AuthenticatedUser, get_current_user
 from models.enums import FamilyRole
@@ -28,6 +28,9 @@ def _get_authorized_conversation(
             "The requested conversation could not be found.",
         )
     profile = require_profile_access(container, conv["profile_id"], user, minimum_role)
+    # A shared profile is not a shared chat: each person's questions stay their own.
+    if conv.get("created_by") != user.user_id:
+        raise ForbiddenError("This conversation belongs to someone else.")
     return conv, profile
 
 
@@ -120,7 +123,7 @@ def list_conversations(
 ):
     require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
     items, total = container.repo.list_conversations_for_profile(
-        profile_id, page=page, limit=limit
+        profile_id, page=page, limit=limit, created_by=user.user_id
     )
     return paginated(items, page=page, limit=limit, total=total)
 

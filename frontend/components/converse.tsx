@@ -29,16 +29,14 @@ const FACE: Record<Phase, AgentFaceState> = {
 
 /** A continuous spoken conversation: listen, answer aloud, listen again. */
 export function Converse({
-  profile, ask, turns, onClose, onViewSources, heading, intro, typed,
+  profile, ask, turns, onClose, heading, intro,
 }: {
   profile: Profile;
   ask: (question: string, spokenLanguage: string | null) => Promise<Turn>;
   turns: Turn[];
   onClose: () => void;
-  onViewSources?: () => void;
   heading?: string;
   intro?: string;
-  typed?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>("ready");
   const [heard, setHeard] = useState("");
@@ -47,11 +45,7 @@ export function Converse({
   const askRef = useRef(ask);
   askRef.current = ask;
 
-  const [draft, setDraft] = useState("");
-  const round = useRef(0);
-
   const stop = useCallback(() => {
-    round.current++;
     session.current?.close();
     session.current = null;
   }, []);
@@ -116,36 +110,6 @@ export function Converse({
     }
   }
 
-  /** A typed line: same answer and voice, without opening the microphone. */
-  async function write(e: React.FormEvent) {
-    e.preventDefault();
-    const text = draft.trim();
-    if (!text) return;
-    stop();
-    const mine = round.current;
-    const voice = new VoiceSession();
-    voice.wake();
-    session.current = voice;
-    setDraft("");
-    setError("");
-    setHeard(text);
-    setPhase("searching");
-    try {
-      const turn = await askRef.current(text, null);
-      if (mine !== round.current) return;
-      setHeard("");
-      setPhase("speaking");
-      await speak(voice, turn);
-      if (mine === round.current) { stop(); setPhase("paused"); }
-    } catch (err) {
-      if (mine !== round.current) return;
-      stop();
-      setHeard("");
-      setPhase("paused");
-      setError(message(err));
-    }
-  }
-
   const last = turns.at(-1);
   const live = phase !== "ready" && phase !== "paused";
   const tapFace = () => (live ? session.current?.skip() : start());
@@ -173,15 +137,6 @@ export function Converse({
                   <>
                     <p className="text-sm italic text-sepia">{last.question}</p>
                     <p className="mt-2 font-serif text-2xl leading-snug sm:text-3xl">{last.answer}</p>
-                    {(last.status === "from_memories" || last.status === "filled_in") && (
-                      <p className="mt-3 text-xs text-sepia"><span className="chip">{last.status === "from_memories" ? "Draws on their memories" : "Filled in — not from a memory"}</span></p>
-                    )}
-                    {last.sources.length > 0 && (
-                      <button className="mt-3 cursor-pointer text-sm text-gold underline underline-offset-4" onClick={() => { stop(); onViewSources?.(); }}>
-                        View sources
-                      </button>
-                    )}
-                    {(last.audioUrl || last.speechId) && <p className="mt-2 text-[11px] text-sepia">Spoken by an AI-generated voice — not an original recording.</p>}
                   </>
                 ) : (
                   <p className="font-serif text-2xl text-sepia">{intro ?? "Ask about their childhood, their work, the people they loved."}</p>
@@ -190,13 +145,6 @@ export function Converse({
             </AnimatePresence>
           </div>
           <ErrorNote text={error} />
-          {typed && (
-            <form onSubmit={write} className="flex w-full max-w-md gap-2">
-              <input className="field min-w-0 flex-1" aria-label="Type a message" placeholder="Or type to them…" maxLength={2000} value={draft} onChange={(e) => setDraft(e.target.value)} />
-              <button className="btn" disabled={!draft.trim() || phase === "searching"}><Send size={14} /> Send</button>
-            </form>
-          )}
-
           <div className="flex flex-wrap justify-center gap-3">
             {!live && <button className="btn" onClick={start}><Mic size={16} /> {phase === "paused" ? "Resume talking" : "Start talking"}</button>}
             {phase === "listening" && <button className="btn" onClick={() => session.current?.skip()}><Send size={15} /> Send now</button>}

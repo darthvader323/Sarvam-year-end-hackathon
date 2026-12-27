@@ -1,29 +1,25 @@
 "use client";
 
-import { Check } from "lucide-react";
+import { Check, MessagesSquare } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, message, uploadRecording, waitForJob } from "@/lib/api";
 import { copyFromStudio } from "@/lib/voice-copy";
-import type { MemorySummary, Profile, Recording } from "@/lib/types";
+import type { InterviewCategory, MemorySummary, Profile, Recording } from "@/lib/types";
+import { InterviewReview, type Answer } from "./interview-review";
+import { LiveInterview, type LiveTurnResult } from "./live-interview";
+import { pretty } from "./memories";
 import { Clip, Recorder } from "./recorder";
-import { Busy, ErrorNote, PageHead, Portrait } from "./ui";
-
-const PROMPTS = [
-  { category: "childhood", en: "Tell us about your childhood.", hi: "अपने बचपन के बारे में बताइए।" },
-  { category: "childhood", en: "What was your hometown like?", hi: "आपका गाँव या शहर कैसा था?" },
-  { category: "family", en: "What is your favourite memory of your parents?", hi: "अपने माता-पिता की सबसे प्यारी याद कौन सी है?" },
-  { category: "relationships", en: "How did you meet someone important in your life?", hi: "अपने जीवन के किसी ख़ास इंसान से आप कैसे मिले?" },
-  { category: "life_lessons", en: "What is one lesson you want future generations to remember?", hi: "आने वाली पीढ़ियों को आप कौन सी एक सीख देना चाहेंगे?" },
-];
+import { Busy, ErrorNote, PageHead } from "./ui";
 
 const STEPS = ["Record", "Transcribe", "Approve transcript", "Review memories"];
 
 type Draft = { recordingId: string; text: string; original: string };
 
-export function Record({ profile, onDone }: { profile: Profile; onDone: () => void }) {
+export function Record({ profile, startTopic, onDone }: { profile: Profile; startTopic?: string; onDone: () => void }) {
   const id = profile.profile_id;
   const hindi = profile.preferred_language.startsWith("hi");
+  const [topics, setTopics] = useState<InterviewCategory[]>([]);
   const [prompt, setPrompt] = useState(0);
   const [followUp, setFollowUp] = useState("");
   const [interview, setInterview] = useState<{ id: string; category: string } | null>(null);
@@ -36,7 +32,23 @@ export function Record({ profile, onDone }: { profile: Profile; onDone: () => vo
   const [error, setError] = useState("");
   const [recordings, setRecordings] = useState<Recording[]>([]);
 
-  const question = followUp || PROMPTS[prompt][hindi ? "hi" : "en"];
+  const [talking, setTalking] = useState<{ id: string; category: string; question: string } | null>(null);
+  const [answers, setAnswers] = useState<Answer[]>([]);
+  const [reviewing, setReviewing] = useState(false);
+  const audioCache = useRef(new Map<string, string>());
+
+  const extracting = answers.filter((a) => a.state === "finding").length;
+  const topic = topics[prompt];
+  const question = followUp || (topic ? (hindi ? topic.starter_question_hi : topic.starter_question_en) : "");
+
+  useEffect(() => {
+    api<InterviewCategory[]>("/interviews/categories")
+      .then((list) => {
+        setTopics(list);
+        setPrompt(Math.max(0, list.findIndex((t) => t.id === startTopic)));
+      })
+      .catch((e) => setError(message(e)));
+  }, [startTopic]);
   const step = found ? 3 : draft ? 2 : status ? 1 : 0;
 
   const refresh = useCallback(() => {
@@ -69,10 +81,10 @@ export function Record({ profile, onDone }: { profile: Profile; onDone: () => vo
 
   const save = () =>
     run(async () => {
-      if (!clip) return;
+      if (!clip || !topic) return;
       setFound(null);
       setStatus("Uploading the recording…");
-      const category = PROMPTS[prompt].category;
+      const category = topic.id;
       let interviewId = interview?.category === category ? interview.id : "";
       if (!interviewId) {
         const started = await api("/interviews", "POST", { profile_id: id, category, language: profile.preferred_language });
@@ -86,10 +98,10 @@ export function Record({ profile, onDone }: { profile: Profile; onDone: () => vo
         interview_id: interviewId,
         category,
         language_hint: profile.preferred_language,
-        duration_seconds: Math.round(clip.seconds),
-      });
+        duration_seconds: clip.seconds == null ? undefined : Math.round(clip.seconds),
+      }, clip.mimeType);
       // In the background: a voice that cannot be copied must not look like a failed save.
-      copyFromStudio(profile, clip.wav).catch(() => {});
+      if (clip.mimeType === "audio/wav") copyFromStudio(profile, clip.wav).catch(() => {});
       await transcribe(recordingId, true);
       setClip(null);
       setRound((r) => r + 1);
@@ -119,40 +131,136 @@ export function Record({ profile, onDone }: { profile: Profile; onDone: () => vo
       }
     });
 
+  const startInterview = () =>
+    run(async () => {
+      if (!topic) return;
+      setFound(null);
+      setClip(null);
+      setStatus("Starting the interview…");
+      const category = topic.id;
+      const started = await api("/interviews", "POST", { profile_id: id, category, language: profile.preferred_language, question });
+      setAnswers([]);
+      setReviewing(false);
+      setTalking({ id: started.interview_id, category, question: started.current_question.text });
+    });
+
+  const mark = (recordingId: string, change: Partial<Answer>) => setAnswers((list) => list.map((a) => (a.recordingId === recordingId ? { ...a, ...change } : a)));
+
+  /** Look for memories in an answer. Ones found earlier for it are replaced, not doubled. */
+  async function findMemories(recordingId: string, transcriptId: string) {
+    const old = new Set((found ?? []).filter((m) => m.source_recording_id === recordingId).map((m) => m.memory_id));
+    mark(recordingId, { state: "finding" });
+    try {
+      const job = await api(`/recordings/${recordingId}/extract-memories`, "POST", { transcript_id: transcriptId });
+      await waitForJob(job.job_id);
+      const all = await api<MemorySummary[]>(`/memories?profile_id=${id}&limit=100`);
+      const fresh = all.filter((m) => m.source_recording_id === recordingId && !old.has(m.memory_id));
+      // Only an owner may delete; for anyone else the earlier ones stay in the Archive to reject.
+      await Promise.all([...old].map((memoryId) => api(`/memories/${memoryId}`, "DELETE").catch(() => {})));
+      setFound((list) => [...(list ?? []).filter((m) => m.source_recording_id !== recordingId), ...fresh]);
+      mark(recordingId, { state: "ready" });
+    } catch (e) {
+      mark(recordingId, { state: "failed" });
+      setError(`An answer is saved, but its memories were not found: ${message(e)}`);
+    }
+    refresh();
+  }
+
+  function addAnswer({ recordingId, transcriptId, question: asked, text }: LiveTurnResult) {
+    setAnswers((list) => [...list, { recordingId, transcriptId, question: asked, saved: text, text, state: "finding" }]);
+    findMemories(recordingId, transcriptId);
+  }
+
+  async function redo({ recordingId, transcriptId, saved, text }: Answer) {
+    let latest = transcriptId;
+    if (text.trim() !== saved.trim()) {
+      mark(recordingId, { state: "finding" });
+      try {
+        await api(`/recordings/${recordingId}/transcript`, "POST", { text });
+        latest = (await api(`/recordings/${recordingId}/transcript`)).transcript_id;
+      } catch (e) {
+        mark(recordingId, { state: "ready" });
+        throw e;
+      }
+      mark(recordingId, { saved: text, transcriptId: latest });
+    }
+    await findMemories(recordingId, latest);
+  }
+
+  function finishInterview() {
+    if (!talking) return;
+    api(`/interviews/${talking.id}/complete`, "POST").catch((e) => setError(message(e)));
+    setTalking(null);
+    setReviewing(answers.length > 0);
+    refresh();
+  }
+
+  // Only an owner can give permission to copy a voice, or delete a recording.
+  const owner = profile.role === "owner";
+  const mayCopyVoice = owner && !profile.consents?.some((c) => c.consent_type === "voice_cloning" && !c.granted && c.revoked_at);
+
+  if (talking) {
+    return (
+      <div className="space-y-3">
+        <ErrorNote text={error} />
+        <LiveInterview profile={profile} category={talking.category} topic={pretty(talking.category)} initialQuestion={talking.question} interviewId={talking.id} turnsCount={answers.length} extractingCount={extracting} memoriesCount={found?.length ?? 0} audioCache={audioCache} onTurnSaved={addAnswer} onFinish={finishInterview} />
+      </div>
+    );
+  }
+
+  const unfinished = extracting ? [] : recordings.filter((r) => r.recording_type !== "voice_sample" && ["uploaded", "transcribed", "failed"].includes(r.status));
+
+  /** Throw a recording away, for one that came out wrong. */
+  const reject = (recordingId: string) => {
+    if (!window.confirm("Reject this recording? Its audio and transcript are deleted for good. A voice already copied from it stays until you remove it in Settings.")) return;
+    run(async () => {
+      setStatus("Deleting the recording…");
+      const job = await api(`/recordings/${recordingId}`, "DELETE");
+      await waitForJob(job.job_id);
+      setDraft((d) => (d?.recordingId === recordingId ? null : d));
+    });
+  };
+
   const review = (memoryId: string, verification_status: "verified" | "rejected") =>
     run(async () => {
       await api(`/memories/${memoryId}/verify`, "POST", { reviewed: true, verification_status });
       setFound((list) => list?.map((m) => (m.memory_id === memoryId ? { ...m, verification_status } : m)) ?? null);
     });
 
+  if (reviewing) {
+    return (
+      <div className="space-y-3">
+        <ErrorNote text={error} />
+        <InterviewReview answers={answers} memories={found ?? []} onEdit={(recordingId, text) => mark(recordingId, { text })} onRedo={redo} onReview={review} onClose={() => { setReviewing(false); setFound(null); setAnswers([]); }} onDone={onDone} />
+      </div>
+    );
+  }
+
   return (
-    <div className="relative mx-auto max-w-2xl space-y-8">
+    // Wide screens: the story on the left, the microphone beside it. Phones: one column, microphone second.
+    <div className="relative grid gap-x-10 gap-y-5 lg:grid-cols-[5fr_7fr] lg:content-start">
       {/* The room warms and breathes while someone is speaking. */}
       <motion.div aria-hidden className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(50%_40%_at_50%_45%,rgb(248_166_142/0.22),transparent)]" animate={live ? { opacity: [0.4, 1, 0.4] } : { opacity: 0 }} transition={live ? { duration: 3.2, repeat: Infinity } : { duration: 0.6 }} />
-
-      <PageHead eyebrow="Memory studio" title="Let's begin with a story." sub="There is no perfect way to tell a story. Just speak, and we'll preserve it." />
-
-      <ol className="flex flex-wrap justify-center gap-2" aria-label="Progress">
+      <div className="space-y-4">
+      <PageHead side eyebrow="Memory studio" title="Let's begin with a story." sub="There is no perfect way to tell a story. Just speak, and we'll preserve it." />
+      <ol className="flex flex-wrap justify-center gap-1 lg:justify-start" aria-label="Progress">
         {STEPS.map((label, i) => (
           <li key={label} aria-current={i === step ? "step" : undefined} className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs ${i === step ? "bg-gold/20 text-gold" : i < step ? "text-gold/70" : "text-sepia/60"}`}>
             {i < step && <Check size={12} />} {label}
           </li>
         ))}
       </ol>
-
-      <div className="flex justify-center">
-        <Portrait id={id} name={profile.display_name} className={`size-36 rounded-full ring-2 transition-shadow duration-700 ${live ? "shadow-[0_0_60px_rgb(248_166_142/0.55)] ring-amber" : "ring-gold/30"}`} />
       </div>
-
-      <div className="space-y-4 text-center">
+      <div className="min-w-0 space-y-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+      <div className="space-y-3 text-center">
         <p className="eyebrow">{followUp ? "Follow-up question" : "Ask them"}</p>
         <AnimatePresence mode="wait">
-          <motion.p key={question} className="font-serif text-3xl leading-snug" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>{question}</motion.p>
+          <motion.p key={question} className="font-serif text-2xl leading-snug" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>{question}</motion.p>
         </AnimatePresence>
         <div className="flex flex-wrap justify-center gap-2">
-          {PROMPTS.map((p, i) => (
-            <button key={p.en} disabled={!!status || live} onClick={() => { setPrompt(i); setFollowUp(""); }} className={`cursor-pointer rounded-full px-3 py-1.5 text-xs transition ${i === prompt && !followUp ? "bg-gold/25 text-gold" : "text-sepia ring-1 ring-line hover:text-ivory"}`}>
-              {p[hindi ? "hi" : "en"]}
+          {topics.map((t, i) => (
+            <button key={t.id} title={t.description} aria-pressed={i === prompt && !followUp} disabled={!!status || live} onClick={() => { setPrompt(i); setFollowUp(""); }} className={`cursor-pointer rounded-full px-3 py-1.5 text-xs transition ${i === prompt && !followUp ? "bg-gold/25 text-gold" : "text-sepia ring-1 ring-line hover:text-ivory"}`}>
+              {t.name}
             </button>
           ))}
         </div>
@@ -163,12 +271,21 @@ export function Record({ profile, onDone }: { profile: Profile; onDone: () => vo
           <Recorder key={round} onClip={setClip} onState={(s) => setLive(s === "recording")} disabled={!!status} />
           {clip && !status && (
             <div className="space-y-2">
-              <button className="btn mx-auto flex" onClick={save}>Save this story</button>
-              {!profile.consents?.some((c) => c.consent_type === "voice_cloning" && !c.granted && c.revoked_at) && (
+              <button className="btn mx-auto flex" disabled={!topic} onClick={save}>Save this story</button>
+              {mayCopyVoice && (
                 <p className="mx-auto max-w-md text-center text-xs text-sepia">
-                  Saving also gives permission to copy {profile.display_name}&rsquo;s voice from it, so you can talk with them in Keepsakes. Save only if they agree. You can switch this off in Settings.
+                  Saving also gives permission to copy {profile.display_name}&rsquo;s voice from it, so you can talk with them in Talk. Save only if they agree. You can switch this off in Settings.
                 </p>
               )}
+            </div>
+          )}
+          {!clip && !live && !status && (
+            <div className="space-y-2 text-center">
+              <button className="btn mx-auto flex" disabled={!topic} onClick={startInterview}><MessagesSquare size={15} /> Interview with follow-up questions</button>
+              <p className="mx-auto max-w-md text-xs text-sepia">
+                Hands-free: the question is read aloud and each answer gets a follow-up.
+                {mayCopyVoice && <> Starting allows copying {profile.display_name}&rsquo;s voice; start only if they agree.</>}
+              </p>
             </div>
           )}
         </div>
@@ -182,6 +299,7 @@ export function Record({ profile, onDone }: { profile: Profile; onDone: () => vo
           <div className="flex flex-wrap gap-2">
             <button className="btn" disabled={!draft.text.trim()} onClick={approve}>Approve transcript</button>
             <button className="btn-ghost" onClick={() => setDraft(null)}>Later</button>
+            {owner && <button className="btn-ghost !text-red-600" onClick={() => reject(draft.recordingId)}>Reject</button>}
           </div>
         </motion.div>
       )}
@@ -211,19 +329,25 @@ export function Record({ profile, onDone }: { profile: Profile; onDone: () => vo
         </div>
       )}
 
-      {recordings.some((r) => r.recording_type !== "voice_sample" && ["uploaded", "transcribed", "failed"].includes(r.status)) && (
+      </div>
+      <div className="space-y-4 lg:col-start-1 lg:row-start-2">
+      {unfinished.length > 0 && (
         <div className="panel">
           <h3 className="text-xl">Unfinished recordings</h3>
           <ul className="divide-y divide-line">
-            {recordings.filter((r) => r.recording_type !== "voice_sample" && ["uploaded", "transcribed", "failed"].includes(r.status)).map((r) => (
+            {unfinished.map((r) => (
               <li key={r.recording_id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
                 <span>{r.title ?? "Story"} <span className="chip">{r.status}</span></span>
-                <button className="btn-ghost" disabled={!!status || !!draft} onClick={() => run(() => transcribe(r.recording_id, r.status !== "transcribed"))}>Continue</button>
+                <span className="flex gap-2">
+                  <button className="btn-ghost" disabled={!!status || !!draft} onClick={() => run(() => transcribe(r.recording_id, r.status !== "transcribed"))}>Continue</button>
+                  {owner && <button className="btn-ghost !text-red-600" disabled={!!status || !!draft} onClick={() => reject(r.recording_id)}>Reject</button>}
+                </span>
               </li>
             ))}
           </ul>
         </div>
       )}
+      </div>
     </div>
   );
 }

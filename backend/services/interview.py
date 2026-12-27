@@ -41,8 +41,11 @@ class InterviewService:
         category: str,
         language: str,
         created_by: str,
+        question: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        # Also rejects an unknown category when the caller brings its own question.
         starter = get_starter_question(category, language)
+        starter = (question or "").strip() or starter
         interview = self.repo.create_interview(
             {
                 "profile_id": profile_id,

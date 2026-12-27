@@ -12,8 +12,10 @@ import { WavePlayer } from "./wave-player";
 export const STATUS: { [k: string]: string } = { needs_review: "Needs review", verified: "Approved", rejected: "Rejected" };
 export const pretty = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
-function Detail({ summary: item, onChange }: { summary: MemorySummary; onChange: () => void }) {
+function Detail({ summary: item, role, onChange }: { summary: MemorySummary; role: Profile["role"]; onChange: () => void }) {
   const id = item.memory_id;
+  // Viewers read; editors correct and approve; only owners delete.
+  const canEdit = role !== "viewer";
   const [memory, setMemory] = useState<MemoryDetail | null>(null);
   const [events, setEvents] = useState<LifeEvent[]>([]);
   const [audio, setAudio] = useState("");
@@ -56,8 +58,8 @@ function Detail({ summary: item, onChange }: { summary: MemorySummary; onChange:
         <p className="eyebrow">{memory.category ? pretty(memory.category) : "Memory"}{year ? ` · ${year}` : ""}</p>
         <span className="chip mt-3">{STATUS[memory.verification_status]}</span>
       </div>
-      <input className="field !bg-transparent text-center font-serif !text-3xl" aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-      <textarea className="field font-serif !text-lg leading-relaxed" aria-label="Summary" rows={4} value={summary} onChange={(e) => setSummary(e.target.value)} />
+      <input className="field !bg-transparent text-center font-serif !text-3xl" aria-label="Title" readOnly={!canEdit} value={title} onChange={(e) => setTitle(e.target.value)} />
+      <textarea className="field font-serif !text-lg leading-relaxed" aria-label="Summary" rows={4} readOnly={!canEdit} value={summary} onChange={(e) => setSummary(e.target.value)} />
 
       {(memory.people.length > 0 || memory.places.length > 0) && (
         <dl className="grid gap-4 sm:grid-cols-2">
@@ -79,15 +81,15 @@ function Detail({ summary: item, onChange }: { summary: MemorySummary; onChange:
       {audio && <WavePlayer src={audio} ai={false} />}
       {(memory.uncertainties?.length ?? 0) > 0 && <p className="text-sm text-amber">Please check: {memory.uncertainties!.join("; ")}</p>}
 
-      <div className="flex flex-wrap justify-center gap-2">
+      {canEdit && <div className="flex flex-wrap justify-center gap-2">
         <button className="btn" disabled={!!busy} onClick={() => review("verified")}>Approve</button>
         <button className="btn-ghost" disabled={!!busy} onClick={() => review("rejected")}>Reject</button>
-        <button className="btn-ghost" disabled={!!busy} onClick={() => confirm("Delete this memory? The original recording is kept.") && act("Deleting…", async () => { await api(`/memories/${id}`, "DELETE"); onChange(); })}>Delete</button>
-      </div>
+        {role === "owner" && <button className="btn-ghost" disabled={!!busy} onClick={() => confirm("Delete this memory? The original recording is kept.") && act("Deleting…", async () => { await api(`/memories/${id}`, "DELETE"); onChange(); })}>Delete</button>}
+      </div>}
       {busy && <Busy text={busy} />}
       <ErrorNote text={error} />
 
-      <div className="panel"><Keepsake memory={item} text={memory.summary} /></div>
+      {canEdit && <div className="panel"><Keepsake memory={item} text={memory.summary} /></div>}
     </div>
   );
 }
@@ -95,8 +97,7 @@ function Detail({ summary: item, onChange }: { summary: MemorySummary; onChange:
 type Item = MemorySummary & { year: number | null; period: string | null };
 
 export function Memories({ profile }: { profile: Profile }) {
-  const [people, setPeople] = useState<Profile[]>([profile]);
-  const [who, setWho] = useState(profile.profile_id);
+  const pid = profile.profile_id;
   const [items, setItems] = useState<Item[] | null>(null);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
@@ -105,26 +106,20 @@ export function Memories({ profile }: { profile: Profile }) {
   const [open, setOpen] = useState<Item | null>(null);
   const [error, setError] = useState("");
 
-  useEffect(() => { api<Profile[]>("/profiles?limit=100").then(setPeople).catch(() => {}); }, []);
-
   const load = useCallback(async () => {
     try {
-      const ids = who ? [who] : people.map((p) => p.profile_id);
-      const all = await Promise.all(ids.map(async (pid) => {
-        const [memories, timeline] = await Promise.all([
-          api<MemorySummary[]>(`/memories?profile_id=${pid}&limit=100`),
-          api<{ events: LifeEvent[] }>(`/timeline/${pid}`),
-        ]);
-        return memories.map((m) => {
-          const event = timeline.events.find((e) => e.memory_id === m.memory_id && (e.start_year || e.time_period));
-          return { ...m, year: event?.start_year ?? null, period: event?.time_period ?? null };
-        });
+      const [memories, timeline] = await Promise.all([
+        api<MemorySummary[]>(`/memories?profile_id=${pid}&limit=100`),
+        api<{ events: LifeEvent[] }>(`/timeline/${pid}`),
+      ]);
+      setItems(memories.map((m) => {
+        const event = timeline.events.find((e) => e.memory_id === m.memory_id && (e.start_year || e.time_period));
+        return { ...m, year: event?.start_year ?? null, period: event?.time_period ?? null };
       }));
-      setItems(all.flat());
     } catch (e) {
       setError(message(e));
     }
-  }, [who, people]);
+  }, [pid]);
   useEffect(() => { load(); }, [load]);
 
   const words = search.toLowerCase();
@@ -136,10 +131,9 @@ export function Memories({ profile }: { profile: Profile }) {
   );
   const categories = [...new Set(items?.map((m) => m.category).filter(Boolean) as string[])];
   const decades = [...new Set(items?.flatMap((m) => (m.year ? [Math.floor(m.year / 10) * 10] : [])))].sort();
-  const nameOf = (pid: string) => people.find((p) => p.profile_id === pid)?.display_name ?? profile.display_name;
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-4">
       <PageHead eyebrow="Memory archive" title="A library of lives." sub="Every story, with the voice and the words it came from." />
 
       <div className="space-y-3">
@@ -147,11 +141,7 @@ export function Memories({ profile }: { profile: Profile }) {
           <Search size={16} className="absolute left-4 top-3.5 text-sepia" />
           <input className="field !pl-11" type="search" aria-label="Search memories" placeholder="Search memories…" value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
-        <div className="grid gap-2 sm:grid-cols-4">
-          <select className="field" aria-label="Family member" value={who} onChange={(e) => { setWho(e.target.value); setItems(null); }}>
-            <option value="">Everyone</option>
-            {people.map((p) => <option key={p.profile_id} value={p.profile_id}>{p.display_name}</option>)}
-          </select>
+        <div className="grid gap-2 sm:grid-cols-3">
           <select className="field" aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
             <option value="">All categories</option>
             {categories.map((c) => <option key={c} value={c}>{pretty(c)}</option>)}
@@ -177,8 +167,8 @@ export function Memories({ profile }: { profile: Profile }) {
             <motion.button layout key={m.memory_id} onClick={() => setOpen(m)} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ delay: Math.min(i * 0.06, 0.5) }}
               className="group panel cursor-pointer text-left transition-shadow hover:shadow-[0_0_34px_rgb(248_166_142/0.18)] hover:ring-gold/40">
               <div className="flex items-center gap-3">
-                <Portrait id={m.profile_id} name={nameOf(m.profile_id)} className="size-11 rounded-full" />
-                <span className="text-xs text-sepia">{nameOf(m.profile_id)}<br />{m.year ?? m.period ?? "Date not recorded"}</span>
+                <Portrait id={m.profile_id} name={profile.display_name} className="size-11 rounded-full text-[10px]" />
+                <span className="text-xs text-sepia">{profile.display_name}<br />{m.year ?? m.period ?? "Date not recorded"}</span>
                 <span className="chip ml-auto">{STATUS[m.verification_status]}</span>
               </div>
               <h3 className="mt-4 text-2xl leading-tight">{m.title}</h3>
@@ -189,7 +179,7 @@ export function Memories({ profile }: { profile: Profile }) {
       </motion.div>
 
       <Modal open={!!open} onClose={() => setOpen(null)} label={open?.title ?? "Memory"}>
-        {open && <Detail summary={open} onChange={() => { setOpen(null); load(); }} />}
+        {open && <Detail summary={open} role={profile.role} onChange={() => { setOpen(null); load(); }} />}
       </Modal>
     </div>
   );

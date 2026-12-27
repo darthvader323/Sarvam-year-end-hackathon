@@ -106,23 +106,25 @@ export async function toWav(blob: Blob, maxSeconds = Infinity): Promise<{ wav: B
 
 /** Create a recording, upload the audio straight to private storage and confirm it. */
 export async function uploadRecording(
-  wav: Blob,
+  audio: Blob,
   details: Record<string, unknown>,
+  mimeType?: string,
 ): Promise<string> {
-  const rec = await api("/recordings", "POST", { ...details, mime_type: "audio/wav" });
+  const contentType = mimeType || audio.type || "audio/wav";
+  const rec = await api("/recordings", "POST", { ...details, mime_type: contentType });
   const upload = await api(`/recordings/${rec.recording_id}/upload-url`, "POST", {
-    mime_type: "audio/wav",
-    file_size_bytes: wav.size,
+    mime_type: contentType,
+    file_size_bytes: audio.size,
   });
   const put = await fetch(upload.upload_url, {
     method: "PUT",
-    headers: { "Content-Type": "audio/wav" },
-    body: wav,
+    headers: { "Content-Type": contentType },
+    body: audio,
   });
   if (!put.ok) throw new Error("The audio could not be uploaded. Please try again.");
   await api(`/recordings/${rec.recording_id}/complete-upload`, "POST", {
     storage_path: upload.storage_path,
-    file_size_bytes: wav.size,
+    file_size_bytes: audio.size,
   });
   return rec.recording_id;
 }
@@ -146,4 +148,26 @@ export async function toPortrait(file: File): Promise<Blob> {
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("That picture could not be read."))), "image/jpeg", 0.85),
   );
+}
+
+// The script each language is written in; Hindi and Marathi share one.
+const SCRIPTS: Record<string, RegExp> = {
+  hi: /[\u0900-\u097F]/, mr: /[\u0900-\u097F]/, bn: /[\u0980-\u09FF]/, pa: /[\u0A00-\u0A7F]/, gu: /[\u0A80-\u0AFF]/,
+  ta: /[\u0B80-\u0BFF]/, te: /[\u0C00-\u0C7F]/, kn: /[\u0C80-\u0CFF]/, ml: /[\u0D00-\u0D7F]/,
+};
+
+// Common Hindi words as people type them in English letters. None of these is an everyday English word.
+const ROMAN_HINDI = /\b(aap|aapka|aapke|aapki|aapko|apka|apke|apki|apna|apne|tum|tumhara|tumhare|mera|mere|meri|mujhe|hamara|kya|kyun|kyon|kaisa|kaise|kaisi|kahan|kab|kaun|kitna|hai|hain|hoon|tha|thi|raha|rahi|rahe|karte|karta|karti|nahi|nahin|bahut|accha|acha|achha|thoda|kuch|bachpan|yaad|gaon|shaadi|kaam|naukri|pehli|pehla|batao|bataiye|bataye|sunao|namaste|namaskar|thik|theek|thikk|hona|haal)\b/gi;
+
+/** Two such words, or one in a very short line, make it Hindi rather than English. */
+function isRomanHindi(text: string) {
+  const found = text.match(ROMAN_HINDI)?.length ?? 0;
+  return found >= 2 || (found === 1 && text.trim().split(/\s+/).length <= 3);
+}
+
+/** The language to answer in. A detected language is ignored when the words are not written in its script. */
+export function replyLanguage(text: string, spoken: string | null): string {
+  const detected = LANGUAGES.find(([code]) => code === spoken)?.[0];
+  if (detected && (detected === "en-IN" || SCRIPTS[detected.slice(0, 2)].test(text))) return detected;
+  return SCRIPTS.hi.test(text) || isRomanHindi(text) ? "hi-IN" : "en-IN";
 }

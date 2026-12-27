@@ -4,12 +4,23 @@ Preserve a family member's stories, then ask about them in another language and 
 
 ## What It Does
 
-1. **Studio** — Record a story with guided categories and adaptive follow-up questions, then review, correct, and approve the transcript (the original recording and verbatim transcript are preserved).
-2. **Archive** — Browse, search, filter, edit, and verify the memories extracted by Sarvam 105B.
-3. **Life Graph** — View a timeline and extracted entities (`person`, `place`, `organization`, `other`) that mark uncertain dates honestly as uncertain.
-4. **Ask** — Type a question, or **talk with the archive** in a continuous spoken companion conversation with an animated agent. Answers use approved memories only, cite their source, and say so when something was never recorded. Spoken questions are sent to Sarvam for transcription and are not archived.
-5. **Keepsakes & Cinema** — Play original recordings, or narrate stories with Bulbul v4 Pro or a consented cloned voice (always labelled as AI-generated).
-6. **Settings** — Manage the profile, private portrait photo, and independent versioned consents (`story_storage`, `voice_cloning`).
+1. **Studio**: record a story with guided and follow-up questions, then correct and approve the
+   transcript (the original is kept). Or take a hands-free interview that reads each question
+   aloud, listens, and follows up on the answer; you approve its memories at the end.
+2. **Archive**: review, search and filter the memories Sarvam 105B extracted.
+3. **Life Graph**: a constellation of memories, people and places, and a river of life stages.
+   Dates are shown only when they were recorded.
+4. **Talk**: two kinds of conversation, one spoken and one typed.
+   *Talk with them* is an AI portrayal in the first person, in their cloned voice
+   once permitted; it chats freely, and facts about their life come from their
+   memories and approved transcripts. *Check the facts* answers from reviewed
+   material only, shows the source, and says when something was never recorded.
+5. **Family**: in Settings an owner invites relatives by email as viewer, editor or owner; they accept or
+   decline after signing in with that address. Set the `SMTP_*` values to email invitations. Keep "Confirm email" on in Supabase Auth.
+   Existing databases also need `backend/migrations/003_family_sharing.sql`.
+
+Each memory in the Archive can also be narrated, with Bulbul v4 Pro or a
+consented cloned voice.
 
 ## Architecture
 
@@ -81,6 +92,13 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs` when the 
 
 ### Prerequisites
 
+1. Run `backend/migrations/001_initial_schema.sql`, then `002_vector_search.sql`
+   and `003_family_sharing.sql`, in the Supabase SQL editor.
+2. Copy `backend/.env.example` to `backend/.env`; fill in the Supabase and Sarvam
+   values and set `STORAGE_BACKEND=supabase`.
+3. Copy `frontend/.env.example` to `frontend/.env.local`; fill in the Supabase URL
+   and anon key.
+4. Run `.\start.ps1`, then open http://localhost:3000.
 - **Python 3.12**
 - **Node.js 20.9+**
 - **FFmpeg** on `PATH` (not a pip package — used by `backend/services/audio.py` to split recordings over 30s and convert browser `webm` voice samples to WAV)

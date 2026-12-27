@@ -235,6 +235,7 @@ class MemoryExtractionService:
             transcript_text=verbatim,
             language=language,
             category_hint=recording.get("category"),
+            person_name=(self.repo.get_profile(profile_id) or {}).get("display_name") or "",
         )
         raw_json, llm_meta = self.llm.complete_json(
             system_prompt=MEMORY_EXTRACTION_SYSTEM_PROMPT,

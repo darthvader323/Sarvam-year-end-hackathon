@@ -164,11 +164,33 @@ class SupabaseRepository:
     def list_family_members(self, profile_id: str) -> list[dict[str, Any]]:
         res = (
             self.client.table("family_members")
-            .select("user_id, role, created_at")
+            .select("*")
             .eq("profile_id", profile_id)
             .execute()
         )
         return res.data or []
+
+    def add_family_member(self, profile_id: str, user_id: str, role: str, email: str | None = None) -> dict[str, Any]:
+        row = {"profile_id": profile_id, "user_id": user_id, "role": role, "email": email}
+        return self.client.table("family_members").upsert(row, on_conflict="profile_id,user_id").execute().data[0]
+
+    def update_member_role(self, profile_id: str, user_id: str, role: str) -> None:
+        self.client.table("family_members").update({"role": role}).eq("profile_id", profile_id).eq("user_id", user_id).execute()
+
+    def remove_family_member(self, profile_id: str, user_id: str) -> None:
+        self.client.table("family_members").delete().eq("profile_id", profile_id).eq("user_id", user_id).execute()
+
+    def upsert_invite(self, invite: dict[str, Any]) -> dict[str, Any]:
+        return self.client.table("family_invites").upsert(invite, on_conflict="profile_id,email").execute().data[0]
+
+    def list_invites(self, profile_id: str) -> list[dict[str, Any]]:
+        return self.client.table("family_invites").select("*").eq("profile_id", profile_id).order("created_at").execute().data or []
+
+    def list_invites_for_email(self, email: str) -> list[dict[str, Any]]:
+        return self.client.table("family_invites").select("*").eq("email", email).execute().data or []
+
+    def delete_invite(self, invite_id: str) -> None:
+        self.client.table("family_invites").delete().eq("invite_id", invite_id).execute()
 
     def count_profile_memories(self, profile_id: str) -> int:
         res = (
@@ -473,6 +495,29 @@ class SupabaseRepository:
         ).execute()
         return res.data or []
 
+    def chunks_without_embedding(self, profile_id: str, limit: int = 64) -> list[dict[str, Any]]:
+        res = (
+            self.client.table("memory_chunks")
+            .select("chunk_id, text")
+            .eq("profile_id", profile_id)
+            .is_("embedding", "null")
+            .limit(limit)
+            .execute()
+        )
+        return res.data or []
+
+    def set_chunk_embedding(self, chunk_id: str, embedding: list[float]) -> None:
+        self.client.table("memory_chunks").update({"embedding": str(embedding)}).eq("chunk_id", chunk_id).execute()
+
+    def match_memory_chunks(
+        self, profile_id: str, embedding: list[float], limit: int = 16, verified_only: bool = True
+    ) -> list[dict[str, Any]]:
+        res = self.client.rpc(
+            "match_memory_chunks",
+            {"p_profile_id": profile_id, "p_embedding": str(embedding), "p_limit": limit, "p_verified_only": verified_only},
+        ).execute()
+        return res.data or []
+
     def delete_chunks_for_memory(self, memory_id: str) -> None:
         self.client.table("memory_chunks").delete().eq("memory_id", memory_id).execute()
 
@@ -603,18 +648,14 @@ class SupabaseRepository:
         return res.data[0] if res.data else None
 
     def list_conversations_for_profile(
-        self, profile_id: str, page: int, limit: int
+        self, profile_id: str, page: int, limit: int, created_by: str | None = None
     ) -> tuple[list[dict[str, Any]], int]:
         start = (page - 1) * limit
         end = start + limit - 1
-        res = (
-            self.client.table("conversations")
-            .select("*", count="exact")
-            .eq("profile_id", profile_id)
-            .order("updated_at", desc=True)
-            .range(start, end)
-            .execute()
-        )
+        query = self.client.table("conversations").select("*", count="exact").eq("profile_id", profile_id)
+        if created_by:
+            query = query.eq("created_by", created_by)
+        res = query.order("updated_at", desc=True).range(start, end).execute()
         return res.data or [], int(res.count or 0)
 
     def delete_conversation(self, conversation_id: str) -> bool:

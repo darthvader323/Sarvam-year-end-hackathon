@@ -15,6 +15,8 @@ from routes import (
     chat,
     consent,
     interviews,
+    invites,
+    members,
     jobs,
     memories,
     narration,
@@ -83,6 +85,8 @@ def create_app(
     v1.include_router(consent.router)
     v1.include_router(recordings.router)
     v1.include_router(interviews.router)
+    v1.include_router(members.router)
+    v1.include_router(invites.router)
     v1.include_router(memories.router)
     v1.include_router(timeline.router)
     v1.include_router(chat.router)

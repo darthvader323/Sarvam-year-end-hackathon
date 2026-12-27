@@ -4,6 +4,14 @@ const QUIET_AFTER_SPEECH_MS = 900;
 const GIVE_UP_WITHOUT_SPEECH_MS = 20000;
 const LONGEST_TURN_MS = 25000;
 
+export type ListenOptions = {
+  quietAfterSpeechMs?: number;
+  giveUpWithoutSpeechMs?: number;
+  longestTurnMs?: number;
+  minSpeechMs?: number;
+  onProgress?: (info: { elapsedMs: number; silenceMs: number; spoke: boolean }) => void;
+};
+
 export class VoiceSession {
   /** Current loudness 0–1; the agent face reads this every frame. */
   level = { current: 0 };
@@ -18,7 +26,13 @@ export class VoiceSession {
   }
 
   async open() {
-    await this.context.resume();
+    // Some browsers leave resume() pending if called outside a direct click gesture;
+    // don't let that hang the interview on "Opening microphone…".
+    await Promise.race([
+      this.context.resume().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 400)),
+    ]);
+    if (this.closed) return;
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     if (this.closed) this.close();
   }
@@ -31,8 +45,12 @@ export class VoiceSession {
     return { analyser, read: () => { analyser.getFloatTimeDomainData(data); return Math.sqrt(data.reduce((sum, x) => sum + x * x, 0) / data.length); } };
   }
 
-  /** Record one spoken question. Resolves to null if nobody said anything. */
-  listen(): Promise<Blob | null> {
+  /** Record one spoken turn. Resolves to null if nobody said anything. */
+  listen(options: ListenOptions = {}): Promise<Blob | null> {
+    const quietAfterSpeechMs = options.quietAfterSpeechMs ?? QUIET_AFTER_SPEECH_MS;
+    const giveUpWithoutSpeechMs = options.giveUpWithoutSpeechMs ?? GIVE_UP_WITHOUT_SPEECH_MS;
+    const longestTurnMs = options.longestTurnMs ?? LONGEST_TURN_MS;
+    const minSpeechMs = options.minSpeechMs ?? 150;
     return new Promise((resolve, reject) => {
       if (!this.stream) return reject(new Error("The microphone is not open."));
       const source = this.context.createMediaStreamSource(this.stream);
@@ -53,13 +71,16 @@ export class VoiceSession {
         if (rms > threshold) {
           loudMs += 50;
           lastLoud = now;
-          if (loudMs >= 150) spoke = true;
+          if (loudMs >= minSpeechMs) spoke = true;
         } else {
           floor = floor * 0.95 + Math.min(rms, 0.05) * 0.05;
           if (!spoke) loudMs = 0;
         }
-        if (spoke && (now - lastLoud > QUIET_AFTER_SPEECH_MS || now - started > LONGEST_TURN_MS)) finish();
-        else if (!spoke && now - started > GIVE_UP_WITHOUT_SPEECH_MS) finish();
+        const elapsedMs = now - started;
+        const silenceMs = spoke ? now - lastLoud : 0;
+        options.onProgress?.({ elapsedMs, silenceMs, spoke });
+        if (spoke && (silenceMs > quietAfterSpeechMs || elapsedMs > longestTurnMs)) finish();
+        else if (!spoke && elapsedMs > giveUpWithoutSpeechMs) finish();
       }, 50);
 
       const finish = () => {

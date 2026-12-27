@@ -13,6 +13,7 @@ from models.enums import FamilyRole, ProfileStatus
 from repositories.base import DataRepository
 from repositories.memory_repo import InMemoryRepository
 from repositories.supabase_repo import SupabaseRepository
+from services.embeddings import EmbeddingService
 from services.bulbul_pro import BulbulProService
 from services.chat import GroundedChatService
 from services.deletion import DeletionService
@@ -56,6 +57,7 @@ def build_container(
     mayura: MayuraService | None = None,
     voice_cloning: VoiceCloningService | None = None,
     bulbul: BulbulProService | None = None,
+    embeddings: EmbeddingService | None = None,
     inline_jobs: bool | None = None,
 ) -> AppContainer:
     if repo is None or storage is None:
@@ -74,7 +76,7 @@ def build_container(
     bulbul_svc = bulbul or BulbulProService(settings)
 
     extraction_svc = MemoryExtractionService(repo, llm_svc)
-    retrieval_svc = RetrievalService(repo, mayura_svc, settings)
+    retrieval_svc = RetrievalService(repo, mayura_svc, settings, embeddings or EmbeddingService(settings))
     interview_svc = InterviewService(repo, llm_svc)
     chat_svc = GroundedChatService(
         repo=repo,

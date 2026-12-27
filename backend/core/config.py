@@ -20,6 +20,13 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     frontend_url: str = "http://localhost:3000"
     cors_extra_origins: str = ""
+
+    # Invitation emails (optional). Leave the host empty to send none.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
     log_level: str = "INFO"
 
     # Persistence backend
@@ -40,6 +47,7 @@ class Settings(BaseSettings):
     sarvam_api_base_url: str = "https://api.sarvam.ai"
     sarvam_saaras_model: str = "saaras:v4"
     sarvam_llm_model: str = "sarvam-105b-conversations"
+    sarvam_embedding_model: str = "embeddinggemma-2"
     sarvam_mayura_model: str = "mayura:v1"
     sarvam_bulbul_model: str = "bulbul:v4-pro"
     sarvam_bulbul_default_speaker: str = "shubh_hi_stories_mixed"
