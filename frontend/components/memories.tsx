@@ -12,8 +12,10 @@ import { WavePlayer } from "./wave-player";
 export const STATUS: { [k: string]: string } = { needs_review: "Needs review", verified: "Approved", rejected: "Rejected" };
 export const pretty = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
-function Detail({ summary: item, onChange }: { summary: MemorySummary; onChange: () => void }) {
+function Detail({ summary: item, role, onChange }: { summary: MemorySummary; role: Profile["role"]; onChange: () => void }) {
   const id = item.memory_id;
+  // Viewers read; editors correct and approve; only owners delete.
+  const canEdit = role !== "viewer";
   const [memory, setMemory] = useState<MemoryDetail | null>(null);
   const [events, setEvents] = useState<LifeEvent[]>([]);
   const [audio, setAudio] = useState("");
@@ -56,8 +58,8 @@ function Detail({ summary: item, onChange }: { summary: MemorySummary; onChange:
         <p className="eyebrow">{memory.category ? pretty(memory.category) : "Memory"}{year ? ` · ${year}` : ""}</p>
         <span className="chip mt-3">{STATUS[memory.verification_status]}</span>
       </div>
-      <input className="field !bg-transparent text-center font-serif !text-3xl" aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-      <textarea className="field font-serif !text-lg leading-relaxed" aria-label="Summary" rows={4} value={summary} onChange={(e) => setSummary(e.target.value)} />
+      <input className="field !bg-transparent text-center font-serif !text-3xl" aria-label="Title" readOnly={!canEdit} value={title} onChange={(e) => setTitle(e.target.value)} />
+      <textarea className="field font-serif !text-lg leading-relaxed" aria-label="Summary" rows={4} readOnly={!canEdit} value={summary} onChange={(e) => setSummary(e.target.value)} />
 
       {(memory.people.length > 0 || memory.places.length > 0) && (
         <dl className="grid gap-4 sm:grid-cols-2">
@@ -79,15 +81,15 @@ function Detail({ summary: item, onChange }: { summary: MemorySummary; onChange:
       {audio && <WavePlayer src={audio} ai={false} />}
       {(memory.uncertainties?.length ?? 0) > 0 && <p className="text-sm text-amber">Please check: {memory.uncertainties!.join("; ")}</p>}
 
-      <div className="flex flex-wrap justify-center gap-2">
+      {canEdit && <div className="flex flex-wrap justify-center gap-2">
         <button className="btn" disabled={!!busy} onClick={() => review("verified")}>Approve</button>
         <button className="btn-ghost" disabled={!!busy} onClick={() => review("rejected")}>Reject</button>
-        <button className="btn-ghost" disabled={!!busy} onClick={() => confirm("Delete this memory? The original recording is kept.") && act("Deleting…", async () => { await api(`/memories/${id}`, "DELETE"); onChange(); })}>Delete</button>
-      </div>
+        {role === "owner" && <button className="btn-ghost" disabled={!!busy} onClick={() => confirm("Delete this memory? The original recording is kept.") && act("Deleting…", async () => { await api(`/memories/${id}`, "DELETE"); onChange(); })}>Delete</button>}
+      </div>}
       {busy && <Busy text={busy} />}
       <ErrorNote text={error} />
 
-      <div className="panel"><Keepsake memory={item} text={memory.summary} /></div>
+      {canEdit && <div className="panel"><Keepsake memory={item} text={memory.summary} /></div>}
     </div>
   );
 }
@@ -177,7 +179,7 @@ export function Memories({ profile }: { profile: Profile }) {
       </motion.div>
 
       <Modal open={!!open} onClose={() => setOpen(null)} label={open?.title ?? "Memory"}>
-        {open && <Detail summary={open} onChange={() => { setOpen(null); load(); }} />}
+        {open && <Detail summary={open} role={profile.role} onChange={() => { setOpen(null); load(); }} />}
       </Modal>
     </div>
   );

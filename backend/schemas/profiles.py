@@ -2,7 +2,7 @@ from datetime import date as DateType
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ProfileCreateRequest(BaseModel):
@@ -19,6 +19,14 @@ class ProfileUpdateRequest(BaseModel):
     preferred_language: str | None = Field(default=None, min_length=2, max_length=20)
     date_of_birth: DateType | None = None
     description: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("display_name", "preferred_language")
+    @classmethod
+    def not_blank(cls, value: str | None) -> str:
+        # Leaving a field out keeps it; sending it empty would erase something required.
+        if value is None or not value.strip():
+            raise ValueError("This cannot be empty.")
+        return value.strip()
 
 
 class ProfileResponse(BaseModel):

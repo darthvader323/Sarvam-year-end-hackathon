@@ -41,6 +41,11 @@ function Person() {
   if (error) return <div className="space-y-4">{back}<ErrorNote text={error} /></div>;
   if (!profile) return <Skeleton />;
 
+  // Viewers cannot record, so they are not shown the Studio.
+  const viewer = profile.role === "viewer";
+  const tabs = (Object.keys(TABS) as Tab[]).filter((t) => !(viewer && t === "Studio"));
+  const current: Tab = tabs.includes(tab) ? tab : "Archive";
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
@@ -51,12 +56,12 @@ function Person() {
           {profile.description && <p className="truncate text-xs text-gold">{profile.description}</p>}
         </div>
         {/* On a phone every tab is on screen, icon above name; on wider screens, a single pill. */}
-        <nav className="grid w-full grid-cols-5 gap-0.5 rounded-2xl bg-white/85 p-1 ring-1 ring-black/5 backdrop-blur sm:flex sm:w-fit sm:max-w-full sm:gap-1 sm:overflow-x-auto sm:rounded-full">
-        {(Object.keys(TABS) as Tab[]).map((t) => {
+        <nav className={`grid w-full ${viewer ? "grid-cols-4" : "grid-cols-5"} gap-0.5 rounded-2xl bg-white/85 p-1 ring-1 ring-black/5 backdrop-blur sm:flex sm:w-fit sm:max-w-full sm:gap-1 sm:overflow-x-auto sm:rounded-full`}>
+        {tabs.map((t) => {
           const Icon = TABS[t];
           return (
-            <button key={t} aria-current={t === tab} onClick={() => setTab(t)} className={`relative flex min-w-0 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-2 text-center text-[10px] leading-tight transition-colors sm:flex-row sm:gap-2 sm:rounded-full sm:px-3.5 sm:text-sm ${t === tab ? "text-night" : "text-sepia hover:text-ivory"}`}>
-              {t === tab && <motion.span layoutId="tab" className="absolute inset-0 rounded-xl bg-gold sm:rounded-full" />}
+            <button key={t} aria-current={t === current} onClick={() => setTab(t)} className={`relative flex min-w-0 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-2 text-center text-[10px] leading-tight transition-colors sm:flex-row sm:gap-2 sm:rounded-full sm:px-3.5 sm:text-sm ${t === current ? "text-night" : "text-sepia hover:text-ivory"}`}>
+              {t === current && <motion.span layoutId="tab" className="absolute inset-0 rounded-xl bg-gold sm:rounded-full" />}
               <Icon size={15} className="relative" /><span className="relative">{t}</span>
             </button>
           );
@@ -64,12 +69,12 @@ function Person() {
         </nav>
       </div>
       <AnimatePresence mode="wait">
-        <motion.div key={tab} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0, transitionEnd: { transform: "none" } }} exit={{ opacity: 0 }} transition={{ duration: 0.4 }}>
-          {tab === "Studio" && <Record profile={profile} startTopic={topic} onDone={() => setTab("Archive")} />}
-          {tab === "Archive" && <Memories profile={profile} />}
-          {tab === "Life Graph" && <LifeGraph profile={profile} onRecord={(t) => { setTopic(t ?? ""); setTab("Studio"); }} />}
-          {tab === "Talk" && <Talk profile={profile} onChange={reload} />}
-          {tab === "Settings" && <Settings profile={profile} onChange={() => { setPhoto((v) => v + 1); reload(); }} />}
+        <motion.div key={current} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0, transitionEnd: { transform: "none" } }} exit={{ opacity: 0 }} transition={{ duration: 0.4 }}>
+          {current === "Studio" && <Record profile={profile} startTopic={topic} onDone={() => setTab("Archive")} />}
+          {current === "Archive" && <Memories profile={profile} />}
+          {current === "Life Graph" && <LifeGraph profile={profile} onRecord={viewer ? undefined : (t) => { setTopic(t ?? ""); setTab("Studio"); }} />}
+          {current === "Talk" && <Talk profile={profile} onChange={reload} />}
+          {current === "Settings" && <Settings profile={profile} onChange={() => { setPhoto((v) => v + 1); reload(); }} />}
         </motion.div>
       </AnimatePresence>
     </div>

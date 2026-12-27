@@ -20,6 +20,13 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     frontend_url: str = "http://localhost:3000"
     cors_extra_origins: str = ""
+
+    # Invitation emails (optional). Leave the host empty to send none.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
     log_level: str = "INFO"
 
     # Persistence backend

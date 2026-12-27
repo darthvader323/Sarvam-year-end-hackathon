@@ -190,7 +190,7 @@ function Constellation({ profile, stars, selected, onSelect }: { profile: Profil
 }
 
 /** Life in stages along a winding path; stages with nothing yet ask to be recorded. */
-function River({ stars, onSelect, onRecord }: { stars: Star[]; onSelect: (id: string) => void; onRecord: (topic?: string) => void }) {
+function River({ stars, onSelect, onRecord }: { stars: Star[]; onSelect: (id: string) => void; onRecord?: (topic?: string) => void }) {
   const stages = STAGES.map((s) => ({ ...s, stars: stars.filter((m) => s.categories.includes(m.category ?? "")) }));
   const elsewhere = stars.filter((m) => !STAGES.some((s) => s.categories.includes(m.category ?? "")));
   if (elsewhere.length) stages.push({ name: "Other moments", categories: [], stars: elsewhere });
@@ -210,7 +210,8 @@ function River({ stars, onSelect, onRecord }: { stars: Star[]; onSelect: (id: st
         </button>
       ))}
       {stage.stars.length > 3 && <p className="text-xs text-sepia">and {stage.stars.length - 3} more in the Archive</p>}
-      {!stage.stars.length && (
+      {!stage.stars.length && !onRecord && <p className="text-xs text-sepia">Nothing recorded yet</p>}
+      {!stage.stars.length && onRecord && (
         <button onClick={() => onRecord(stage.categories[0])} className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-black/25 px-3 py-2 text-xs text-sepia transition hover:border-black/60 hover:text-ivory">
           <Mic size={12} /> Record a story
         </button>
@@ -270,7 +271,7 @@ function Detail({ star, onClose }: { star: Star; onClose: () => void }) {
   );
 }
 
-export function LifeGraph({ profile, onRecord }: { profile: Profile; onRecord: (topic?: string) => void }) {
+export function LifeGraph({ profile, onRecord }: { profile: Profile; onRecord?: (topic?: string) => void }) {
   const [events, setEvents] = useState<LifeEvent[] | null>(null);
   const [view, setView] = useState<"stars" | "river">("stars");
   const [selected, setSelected] = useState("");
@@ -299,7 +300,7 @@ export function LifeGraph({ profile, onRecord }: { profile: Profile; onRecord: (
       {events && !stars.length && (
         <div className="space-y-3 pt-6 text-center">
           <p className="font-serif text-2xl text-sepia">No stars yet. Each story you record adds one.</p>
-          <button className="btn" onClick={() => onRecord()}><Plus size={14} /> Record a story</button>
+          {onRecord && <button className="btn" onClick={() => onRecord()}><Plus size={14} /> Record a story</button>}
         </div>
       )}
       {stars.length > 0 && view === "stars" && <Constellation profile={profile} stars={stars} selected={selected} onSelect={setSelected} />}

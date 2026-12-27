@@ -7,6 +7,7 @@ import { Instrument_Serif } from "next/font/google";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { HandsBackdrop } from "@/components/hands-hero";
+import { Invitations } from "@/components/invitations";
 import { Preserving } from "@/components/preserving";
 import { ErrorNote, Modal, Portrait, Shell, Skeleton } from "@/components/ui";
 import { api, LANGUAGES, message, supabase, toPortrait } from "@/lib/api";
@@ -26,7 +27,7 @@ function Family() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     (async () => {
       // Show what was there last time at once, then refresh it.
       const { data } = await supabase.auth.getSession();
@@ -38,6 +39,7 @@ function Family() {
       sessionStorage.setItem(key, JSON.stringify(list));
     })().catch((e) => { setError(message(e)); setPeople((now) => now ?? []); });
   }, []);
+  useEffect(load, [load]);
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -73,6 +75,7 @@ function Family() {
         </button>
       </section>
       {!adding && <ErrorNote text={error} />}
+      <Invitations onJoined={load} />
 
       {busy && <Preserving name={name.trim()} />}
 

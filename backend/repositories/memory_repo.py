@@ -46,6 +46,7 @@ class InMemoryRepository:
         self._lock = threading.RLock()
         self.profiles: dict[str, dict[str, Any]] = {}
         self.family_members: list[dict[str, Any]] = []
+        self.family_invites: list[dict[str, Any]] = []
         self.consents: list[dict[str, Any]] = []
         self.recordings: dict[str, dict[str, Any]] = {}
         self.transcripts: dict[str, dict[str, Any]] = {}
@@ -97,7 +98,7 @@ class InMemoryRepository:
             )
             return copy.deepcopy(record)
 
-    def add_family_member(self, profile_id: str, user_id: str, role: str) -> dict[str, Any]:
+    def add_family_member(self, profile_id: str, user_id: str, role: str, email: str | None = None) -> dict[str, Any]:
         with self._lock:
             now = _utc_now()
             entry = {
@@ -105,6 +106,7 @@ class InMemoryRepository:
                 "profile_id": profile_id,
                 "user_id": user_id,
                 "role": role,
+                "email": email,
                 "created_at": now,
                 "updated_at": now,
             }
@@ -189,6 +191,38 @@ class InMemoryRepository:
             return [
                 copy.deepcopy(fm) for fm in self.family_members if fm["profile_id"] == profile_id
             ]
+
+    def update_member_role(self, profile_id: str, user_id: str, role: str) -> None:
+        with self._lock:
+            for fm in self.family_members:
+                if fm["profile_id"] == profile_id and fm["user_id"] == user_id:
+                    fm["role"] = role
+
+    def remove_family_member(self, profile_id: str, user_id: str) -> None:
+        with self._lock:
+            self.family_members = [m for m in self.family_members if (m["profile_id"], m["user_id"]) != (profile_id, user_id)]
+
+    def upsert_invite(self, invite: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            for row in self.family_invites:
+                if (row["profile_id"], row["email"]) == (invite["profile_id"], invite["email"]):
+                    row.update(invite)
+                    return copy.deepcopy(row)
+            row = {"invite_id": _new_id(), "created_at": _utc_now(), **invite}
+            self.family_invites.append(row)
+            return copy.deepcopy(row)
+
+    def list_invites(self, profile_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [copy.deepcopy(i) for i in self.family_invites if i["profile_id"] == profile_id]
+
+    def list_invites_for_email(self, email: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [copy.deepcopy(i) for i in self.family_invites if i["email"] == email]
+
+    def delete_invite(self, invite_id: str) -> None:
+        with self._lock:
+            self.family_invites = [i for i in self.family_invites if i["invite_id"] != invite_id]
 
     def count_profile_memories(self, profile_id: str) -> int:
         with self._lock:
@@ -682,13 +716,13 @@ class InMemoryRepository:
             return copy.deepcopy(rec) if rec else None
 
     def list_conversations_for_profile(
-        self, profile_id: str, page: int, limit: int
+        self, profile_id: str, page: int, limit: int, created_by: str | None = None
     ) -> tuple[list[dict[str, Any]], int]:
         with self._lock:
             items = [
                 copy.deepcopy(c)
                 for c in self.conversations.values()
-                if c["profile_id"] == profile_id
+                if c["profile_id"] == profile_id and created_by in (None, c.get("created_by"))
             ]
             items.sort(key=lambda x: x["updated_at"], reverse=True)
             total = len(items)

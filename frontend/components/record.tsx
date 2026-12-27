@@ -195,7 +195,9 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
     refresh();
   }
 
-  const mayCopyVoice = !profile.consents?.some((c) => c.consent_type === "voice_cloning" && !c.granted && c.revoked_at);
+  // Only an owner can give permission to copy a voice, or delete a recording.
+  const owner = profile.role === "owner";
+  const mayCopyVoice = owner && !profile.consents?.some((c) => c.consent_type === "voice_cloning" && !c.granted && c.revoked_at);
 
   if (talking) {
     return (
@@ -297,7 +299,7 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
           <div className="flex flex-wrap gap-2">
             <button className="btn" disabled={!draft.text.trim()} onClick={approve}>Approve transcript</button>
             <button className="btn-ghost" onClick={() => setDraft(null)}>Later</button>
-            <button className="btn-ghost !text-red-600" onClick={() => reject(draft.recordingId)}>Reject</button>
+            {owner && <button className="btn-ghost !text-red-600" onClick={() => reject(draft.recordingId)}>Reject</button>}
           </div>
         </motion.div>
       )}
@@ -338,7 +340,7 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
                 <span>{r.title ?? "Story"} <span className="chip">{r.status}</span></span>
                 <span className="flex gap-2">
                   <button className="btn-ghost" disabled={!!status || !!draft} onClick={() => run(() => transcribe(r.recording_id, r.status !== "transcribed"))}>Continue</button>
-                  <button className="btn-ghost !text-red-600" disabled={!!status || !!draft} onClick={() => reject(r.recording_id)}>Reject</button>
+                  {owner && <button className="btn-ghost !text-red-600" disabled={!!status || !!draft} onClick={() => reject(r.recording_id)}>Reject</button>}
                 </span>
               </li>
             ))}

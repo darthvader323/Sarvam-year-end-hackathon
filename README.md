@@ -16,6 +16,10 @@ hear an answer backed by the original recording. Built on Sarvam AI.
    once permitted; it chats freely, and facts about their life come from their
    memories and approved transcripts. *Check the facts* answers from reviewed
    material only, shows the source, and says when something was never recorded.
+5. **Family**: in Settings an owner invites relatives by email as viewer, editor or owner; they accept or
+   decline after signing in with that address. Set the `SMTP_*` values to email invitations. Keep "Confirm email" on in Supabase Auth.
+   Existing databases also need `backend/migrations/003_family_sharing.sql`.
+
 Each memory in the Archive can also be narrated, with Bulbul v4 Pro or a
 consented cloned voice.
 
@@ -33,8 +37,8 @@ The browser never sees the Sarvam key or the Supabase service role key.
 
 You need Python 3.12, Node 20.9 or newer, and FFmpeg on your PATH.
 
-1. Run `backend/migrations/001_initial_schema.sql` and then `002_vector_search.sql`
-   in the Supabase SQL editor.
+1. Run `backend/migrations/001_initial_schema.sql`, then `002_vector_search.sql`
+   and `003_family_sharing.sql`, in the Supabase SQL editor.
 2. Copy `backend/.env.example` to `backend/.env`; fill in the Supabase and Sarvam
    values and set `STORAGE_BACKEND=supabase`.
 3. Copy `frontend/.env.example` to `frontend/.env.local`; fill in the Supabase URL

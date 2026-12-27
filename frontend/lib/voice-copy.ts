@@ -65,6 +65,7 @@ export const copyFromStudio = (profile: Profile, story: Blob) =>
       api<Voice[]>(`/voices?profile_id=${id}`),
       api<Recording[]>(`/recordings?profile_id=${id}`),
     ]);
+    if (fresh.role !== "owner") return;
     const consent = fresh.consents?.find((c) => c.consent_type === "voice_cloning");
     if (consent?.revoked_at && !consent.granted) return;
     if (voices.some((v) => v.status !== "revoked") || recordings.some((r) => r.recording_type === "voice_sample")) return;
