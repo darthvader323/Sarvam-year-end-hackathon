@@ -10,7 +10,7 @@ import { InterviewReview, type Answer } from "./interview-review";
 import { LiveInterview, type LiveTurnResult } from "./live-interview";
 import { pretty } from "./memories";
 import { Clip, Recorder } from "./recorder";
-import { Busy, ErrorNote, PageHead } from "./ui";
+import { Busy, ConfirmDialog, ErrorNote, PageHead } from "./ui";
 
 const STEPS = ["Record", "Transcribe", "Approve transcript", "Review memories"];
 
@@ -23,6 +23,7 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
   const [prompt, setPrompt] = useState(0);
   const [followUp, setFollowUp] = useState("");
   const [interview, setInterview] = useState<{ id: string; category: string } | null>(null);
+  const [pendingRejectId, setPendingRejectId] = useState<string | null>(null);
   const [clip, setClip] = useState<Clip | null>(null);
   const [live, setLive] = useState(false);
   const [round, setRound] = useState(0);
@@ -211,13 +212,20 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
   const unfinished = extracting ? [] : recordings.filter((r) => r.recording_type !== "voice_sample" && ["uploaded", "transcribed", "failed"].includes(r.status));
 
   /** Throw a recording away, for one that came out wrong. */
-  const reject = (recordingId: string) => {
-    if (!window.confirm("Reject this recording? Its audio and transcript are deleted for good. A voice already copied from it stays until you remove it in Settings.")) return;
+  const reject = (recordingId: string) => setPendingRejectId(recordingId);
+
+  const confirmReject = () => {
+    if (!pendingRejectId) return;
+    const recordingId = pendingRejectId;
     run(async () => {
       setStatus("Deleting the recording…");
-      const job = await api(`/recordings/${recordingId}`, "DELETE");
-      await waitForJob(job.job_id);
-      setDraft((d) => (d?.recordingId === recordingId ? null : d));
+      try {
+        const job = await api(`/recordings/${recordingId}`, "DELETE");
+        await waitForJob(job.job_id);
+        setDraft((d) => (d?.recordingId === recordingId ? null : d));
+      } finally {
+        setPendingRejectId(null);
+      }
     });
   };
 
@@ -348,6 +356,16 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
         </div>
       )}
       </div>
+      <ConfirmDialog
+        open={!!pendingRejectId}
+        title="Reject this recording?"
+        message="Its audio and transcript are deleted for good. A voice already copied from it stays until you remove it in Settings."
+        confirmLabel="Reject recording"
+        danger
+        busy={status === "Deleting the recording…"}
+        onClose={() => setPendingRejectId(null)}
+        onConfirm={confirmReject}
+      />
     </div>
   );
 }

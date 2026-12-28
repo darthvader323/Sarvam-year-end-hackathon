@@ -6,7 +6,7 @@ import { api, LANGUAGES, message, toPortrait } from "@/lib/api";
 import type { Profile } from "@/lib/types";
 import { FamilyAccess } from "./family-access";
 import { TheirVoice } from "./their-voice";
-import { forgetPhoto, Busy, ErrorNote, Portrait } from "./ui";
+import { forgetPhoto, Busy, ConfirmDialog, ErrorNote, Portrait } from "./ui";
 
 export function Settings({ profile, onChange }: { profile: Profile; onChange: () => void }) {
   const router = useRouter();
@@ -29,6 +29,8 @@ export function Settings({ profile, onChange }: { profile: Profile; onChange: ()
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState("");
   const [photo, setPhoto] = useState(0);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
 
   async function act(label: string, work: () => Promise<unknown>) {
@@ -137,17 +139,32 @@ export function Settings({ profile, onChange }: { profile: Profile; onChange: ()
             <button
               className="btn-ghost"
               disabled={!!busy}
-              onClick={() => {
-                if (prompt(`Type "${profile.display_name}" to delete everything`) !== profile.display_name) return;
-                setBusy("Deleting…");
-                api(`/profiles/${id}`, "DELETE")
-                  .then(() => router.replace("/family"))
-                  .catch((e) => { setError(message(e)); setBusy(""); });
-              }}
+              onClick={() => setConfirmDelete(true)}
             >
               Delete this profile
             </button>
           </section>
+          <ConfirmDialog
+            open={confirmDelete}
+            title="Delete this profile?"
+            message="This permanently removes all recordings, transcripts, memories, voice clones, and generated audio. This cannot be undone."
+            confirmLabel="Delete everything"
+            danger
+            busy={deleting}
+            requireText={profile.display_name}
+            onClose={() => setConfirmDelete(false)}
+            onConfirm={() => {
+              setDeleting(true);
+              setError("");
+              api(`/profiles/${id}`, "DELETE")
+                .then(() => router.replace("/family"))
+                .catch((e) => {
+                  setError(message(e));
+                  setDeleting(false);
+                  setConfirmDelete(false);
+                });
+            }}
+          />
         </>
       )}
     </div>

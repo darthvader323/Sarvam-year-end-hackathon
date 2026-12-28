@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, message } from "@/lib/api";
 import type { LifeEvent, MemoryDetail, MemorySummary, Profile } from "@/lib/types";
 import { Keepsake } from "./keepsakes";
-import { Busy, ErrorNote, Modal, PageHead, Portrait, Skeleton } from "./ui";
+import { Busy, ConfirmDialog, ErrorNote, Modal, PageHead, Portrait, Skeleton } from "./ui";
 import { WavePlayer } from "./wave-player";
 
 export const STATUS: { [k: string]: string } = { needs_review: "Needs review", verified: "Approved", rejected: "Rejected" };
@@ -22,6 +22,7 @@ function Detail({ summary: item, role, onChange }: { summary: MemorySummary; rol
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [busy, setBusy] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -84,12 +85,31 @@ function Detail({ summary: item, role, onChange }: { summary: MemorySummary; rol
       {canEdit && <div className="flex flex-wrap justify-center gap-2">
         <button className="btn" disabled={!!busy} onClick={() => review("verified")}>Approve</button>
         <button className="btn-ghost" disabled={!!busy} onClick={() => review("rejected")}>Reject</button>
-        {role === "owner" && <button className="btn-ghost" disabled={!!busy} onClick={() => confirm("Delete this memory? The original recording is kept.") && act("Deleting…", async () => { await api(`/memories/${id}`, "DELETE"); onChange(); })}>Delete</button>}
+        {role === "owner" && <button className="btn-ghost" disabled={!!busy} onClick={() => setConfirmDelete(true)}>Delete</button>}
       </div>}
       {busy && <Busy text={busy} />}
       <ErrorNote text={error} />
 
       {canEdit && <div className="panel"><Keepsake memory={item} text={memory.summary} /></div>}
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete this memory?"
+        message="This removes the extracted memory from the archive. The original recording is kept."
+        confirmLabel="Delete memory"
+        danger
+        busy={busy === "Deleting…"}
+        onClose={() => setConfirmDelete(false)}
+        onConfirm={() => {
+          act("Deleting…", async () => {
+            try {
+              await api(`/memories/${id}`, "DELETE");
+              onChange();
+            } finally {
+              setConfirmDelete(false);
+            }
+          });
+        }}
+      />
     </div>
   );
 }
