@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from core.deps import AppContainer, get_container, require_profile_access
 from core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
@@ -15,9 +15,11 @@ router = APIRouter(prefix="/interviews", tags=["Interviews"])
 
 @router.get("/categories")
 def list_interview_categories(
+    language: str | None = Query(default=None, min_length=2, max_length=20),
     user: AuthenticatedUser = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
 ):
-    return ok(get_categories())
+    return ok(get_categories(language=language, mayura=container.mayura))
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

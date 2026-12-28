@@ -35,6 +35,75 @@ def test_interviews_adaptive_flow(test_env):
     assert comp.json()["data"]["status"] == "completed"
 
 
+def test_interview_switches_language_on_explicit_request(test_env):
+    from services.sarvam_llm import LLMCompletionResult
+
+    client = test_env["client"]
+    pid = create_profile_with_consent(client, "user-1")
+    start = client.post(
+        "/api/v1/interviews",
+        headers=auth_headers("user-1"),
+        json={"profile_id": pid, "category": "childhood", "language": "hi-IN"},
+    )
+    assert start.status_code == 201
+    iid = start.json()["data"]["interview_id"]
+
+    seen_prompts: list[str] = []
+    replies = iter([
+        '{"question": "उस घर में कौन-कौन रहते थे?", "language": "en-IN", "language_switched": false}',
+        '{"question": "Of course—who all lived with you in that house?", "language": "en-IN", "language_switched": true}',
+        '{"question": "What was your favorite room there?", "language": "en-IN", "language_switched": false}',
+        '{"question": "Still in English?", "language": "xx-YY", "language_switched": true}',
+    ])
+
+    def fake_complete(**kwargs):
+        seen_prompts.append(kwargs["user_prompt"])
+        return LLMCompletionResult(content=next(replies), model="fake")
+
+    test_env["llm"].complete = fake_complete
+
+    # 1. Without explicit switch flag, stay in hi-IN even if LLM returned a different language code.
+    t1 = client.post(
+        f"/api/v1/interviews/{iid}/next-question",
+        headers=auth_headers("user-1"),
+        json={"latest_response": "मैं जयपुर में बड़ा हुआ।", "language": "hi-IN"},
+    ).json()["data"]
+    assert t1["language"] == "hi-IN"
+    assert t1["language_switched"] is False
+    assert "REQUESTED_LANGUAGE: hi-IN" in seen_prompts[0]
+
+    # 2. Explicit switch request moves interview to en-IN and persists it.
+    t2 = client.post(
+        f"/api/v1/interviews/{iid}/next-question",
+        headers=auth_headers("user-1"),
+        json={"latest_response": "Please ask me in English.", "language": "hi-IN"},
+    ).json()["data"]
+    assert t2["language"] == "en-IN"
+    assert t2["language_switched"] is True
+    detail = client.get(f"/api/v1/interviews/{iid}", headers=auth_headers("user-1")).json()["data"]
+    assert detail["language"] == "en-IN"
+    assert detail["messages"][-1]["language"] == "en-IN"
+
+    # 3. Subsequent turn stays in en-IN even if client sends stale profile language.
+    t3 = client.post(
+        f"/api/v1/interviews/{iid}/next-question",
+        headers=auth_headers("user-1"),
+        json={"latest_response": "My grandparents and cousins.", "language": "hi-IN"},
+    ).json()["data"]
+    assert t3["language"] == "en-IN"
+    assert t3["language_switched"] is False
+    assert "REQUESTED_LANGUAGE: en-IN" in seen_prompts[2]
+
+    # 4. Unsupported language code is ignored even when language_switched is true.
+    t4 = client.post(
+        f"/api/v1/interviews/{iid}/next-question",
+        headers=auth_headers("user-1"),
+        json={"latest_response": "Try fake language.", "language": "en-IN"},
+    ).json()["data"]
+    assert t4["language"] == "en-IN"
+    assert t4["language_switched"] is False
+
+
 def test_voice_cloning_consent_lifecycle_and_secret_hiding(test_env):
     client = test_env["client"]
     pid = create_profile_with_consent(client, "user-1", voice_consent=False)

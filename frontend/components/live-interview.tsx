@@ -3,7 +3,7 @@
 import { CheckCircle2, Loader2, Mic, Pause, RotateCcw, SkipForward } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, message, narrate, toWav, uploadRecording, waitForJob } from "@/lib/api";
+import { api, LANGUAGES, message, narrate, toWav, uploadRecording, waitForJob } from "@/lib/api";
 import type { Profile } from "@/lib/types";
 import { VoiceSession } from "@/lib/voice";
 import { copyFromStudio } from "@/lib/voice-copy";
@@ -75,6 +75,7 @@ export function LiveInterview({
   category,
   topic,
   initialQuestion,
+  initialLanguage,
   interviewId,
   turnsCount,
   extractingCount,
@@ -87,6 +88,7 @@ export function LiveInterview({
   category: string;
   topic: string;
   initialQuestion: string;
+  initialLanguage: string;
   interviewId: string;
   turnsCount: number;
   extractingCount: number;
@@ -97,6 +99,7 @@ export function LiveInterview({
 }) {
   const [phase, setPhase] = useState<Phase>("starting");
   const [currentQuestion, setCurrentQuestion] = useState(initialQuestion);
+  const [activeLanguage, setActiveLanguage] = useState(initialLanguage);
   const [isFollowUp, setIsFollowUp] = useState(false);
   const [lastHeard, setLastHeard] = useState("");
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -113,6 +116,7 @@ export function LiveInterview({
 
   const sessionRef = useRef<VoiceSession | null>(null);
   const aliveRef = useRef(true);
+  const languageRef = useRef(initialLanguage);
   const onTurnSavedRef = useRef(onTurnSaved);
   const finishAfterTurn = useRef(false);
   const onFinishRef = useRef(onFinish);
@@ -133,8 +137,8 @@ export function LiveInterview({
   }, [stopSession]);
 
   const fetchQuestionAudio = useCallback(
-    async (text: string): Promise<string | null> => {
-      const key = `${text}:${profile.preferred_language}`;
+    async (text: string, language: string): Promise<string | null> => {
+      const key = `${text}:${language}`;
       const cached = audioCache.current.get(key);
       if (cached) return cached;
       try {
@@ -142,7 +146,7 @@ export function LiveInterview({
           profile_id: profile.profile_id,
           memory_id: null,
           text,
-          language: profile.preferred_language,
+          language,
           speaker_type: "preset",
           style: "warm",
         });
@@ -155,7 +159,7 @@ export function LiveInterview({
         return null;
       }
     },
-    [audioCache, profile.preferred_language, profile.profile_id],
+    [audioCache, profile.profile_id],
   );
 
   const runLoop = useCallback(
@@ -186,7 +190,7 @@ export function LiveInterview({
           // 1. Speak the question aloud via Bulbul v4 Pro
           if (!skipSpeak) {
             setPhase("voicing");
-            const audioUrl = await fetchQuestionAudio(questionText);
+            const audioUrl = await fetchQuestionAudio(questionText, languageRef.current);
             if (!isCurrent()) return;
             if (audioUrl) {
               setPhase("speaking");
@@ -239,7 +243,7 @@ export function LiveInterview({
               recording_type: "interview",
               interview_id: interviewId,
               category,
-              language_hint: profile.preferred_language,
+              language_hint: languageRef.current,
               duration_seconds: Math.round(seconds),
             },
           );
@@ -277,16 +281,20 @@ export function LiveInterview({
           // 5. Immediately generate personalized follow-up question
           setPhase("thinking");
           try {
-            const next = await api<{ question: string }>(
+            const next = await api<{ question: string; language?: string; language_switched?: boolean }>(
               `/interviews/${interviewId}/next-question`,
               "POST",
               {
                 latest_response: answerText.slice(0, 5000),
-                language: profile.preferred_language,
+                language: languageRef.current,
                 recording_id: recordingId,
               },
             );
             if (!isCurrent()) return;
+            if (next.language) {
+              languageRef.current = next.language;
+              setActiveLanguage(next.language);
+            }
             questionText = next.question;
             questionFollowUp = true;
           } catch (e) {
@@ -331,16 +339,20 @@ export function LiveInterview({
     setError("");
     setPhase("thinking");
     try {
-      const next = await api<{ question: string }>(
+      const next = await api<{ question: string; language?: string; language_switched?: boolean }>(
         `/interviews/${interviewId}/next-question`,
         "POST",
         {
           latest_response: retryState.text.slice(0, 5000),
-          language: profile.preferred_language,
+          language: languageRef.current,
           recording_id: retryState.recordingId,
         },
       );
       if (!aliveRef.current) return;
+      if (next.language) {
+        languageRef.current = next.language;
+        setActiveLanguage(next.language);
+      }
       setRetryState(null);
       runLoop(next.question, true, false);
     } catch (e) {
@@ -370,10 +382,15 @@ export function LiveInterview({
   const busy = phase === "starting" || phase === "voicing" || phase === "uploading" || phase === "transcribing" || phase === "thinking";
   const silenceRatio = spoke ? Math.min(1, silenceMs / STORY_QUIET_MS) : 0;
 
+  const activeLanguageLabel = LANGUAGES.find(([code]) => code === activeLanguage)?.[1] ?? activeLanguage;
+
   return (
     <div className="panel mx-auto w-full max-w-2xl space-y-3 !py-4 text-center">
       <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-sepia">
         <span className="chip">{topic}</span>
+        {activeLanguage !== profile.preferred_language && (
+          <span className="chip">{activeLanguageLabel}</span>
+        )}
         <span className="chip">
           {turnsCount} answer{turnsCount === 1 ? "" : "s"} saved
         </span>
