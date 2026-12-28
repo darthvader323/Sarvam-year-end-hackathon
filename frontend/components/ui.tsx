@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, supabase } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -124,6 +125,142 @@ export function Modal({ open, onClose, label, children }: { open: boolean; onClo
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+export function ConfirmDialog({
+  open,
+  title,
+  message: body,
+  confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
+  danger = false,
+  busy = false,
+  requireText,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  message: React.ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  busy?: boolean;
+  requireText?: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      setTyped("");
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      // Restore previous overflow so closing on top of a Modal keeps the page scroll locked.
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [open, busy, onClose]);
+
+  const canConfirm = !busy && (!requireText || typed === requireText);
+
+  if (!mounted) return null;
+
+  // Portal onto document.body so parent transforms/filters (like Modal) never offset fixed centering.
+  return createPortal(
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="confirm-dialog-title"
+          aria-describedby="confirm-dialog-desc"
+          className="fixed inset-0 z-[60] grid place-items-center bg-black/35 p-4 backdrop-blur-sm"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          onClick={() => !busy && onClose()}
+        >
+          <motion.div
+            className="w-full max-w-md space-y-4 rounded-3xl bg-white p-6 shadow-2xl ring-1 ring-black/10"
+            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h3 id="confirm-dialog-title" className="font-serif text-2xl leading-tight text-ivory">
+                {title}
+              </h3>
+              <button
+                type="button"
+                aria-label="Close dialog"
+                disabled={busy}
+                onClick={onClose}
+                className="btn-ghost !size-8 shrink-0 !p-0"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p id="confirm-dialog-desc" className="text-sm leading-relaxed text-sepia">
+              {body}
+            </p>
+            {requireText && (
+              <label className="block space-y-1.5 text-xs text-sepia">
+                <span>
+                  Type <strong className="font-semibold text-ivory">{requireText}</strong> to confirm
+                </span>
+                <input
+                  className="field text-ivory"
+                  autoFocus
+                  value={typed}
+                  disabled={busy}
+                  placeholder={requireText}
+                  onChange={(e) => setTyped(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && canConfirm) onConfirm();
+                  }}
+                />
+              </label>
+            )}
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>
+                {cancelLabel}
+              </button>
+              <button
+                type="button"
+                disabled={!canConfirm}
+                onClick={onConfirm}
+                className={
+                  danger
+                    ? "cursor-pointer rounded-full bg-red-600 px-5 py-2 text-sm font-medium text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+                    : "btn"
+                }
+              >
+                {busy ? "Working…" : confirmLabel}
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body,
   );
 }
 
