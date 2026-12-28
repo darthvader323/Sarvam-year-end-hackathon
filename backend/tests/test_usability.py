@@ -235,3 +235,15 @@ def test_small_talk_is_answered_but_real_questions_are_not():
     for line in ["how are you related to Ramesh?", "aapka bachpan kaisa tha", "what was your hometown", "who was your mother", "hello, where did they work?", "आपका बचपन कैसा था"]:
         assert small_talk_reply(line, "en-IN", "Dada") is None, line
     assert "ठीक" in small_talk_reply("kaise ho", "hi-IN", "दादा")
+
+
+def test_canned_chat_replies_cover_all_10_languages():
+    from services.chat import _insufficient_reply
+    from services.small_talk import small_talk_reply
+
+    codes = ["hi-IN", "en-IN", "bn-IN", "ta-IN", "te-IN", "mr-IN", "gu-IN", "kn-IN", "ml-IN", "pa-IN"]
+    insufficient = {_insufficient_reply(code) for code in codes}
+    greetings = {small_talk_reply("hello", code, "Dada") for code in codes}
+    assert len(insufficient) == 10
+    assert len(greetings) == 10
+    assert all(greetings)
