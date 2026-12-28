@@ -1,4 +1,4 @@
-import { api, toWav, uploadRecording, waitForJob } from "./api";
+import { api, toWav, uploadRecording, voiceTestPhrase, waitForJob } from "./api";
 import type { Profile, Recording, Voice } from "./types";
 
 // One copy at a time per person. It lives outside any screen, so it carries on when you move between tabs.
@@ -17,11 +17,8 @@ function track(profileId: string, work: () => Promise<void>) {
 /** Make a test sentence if there is none, then approve the voice for use. */
 async function finish(profile: Profile, voice: Pick<Voice, "voice_profile_id" | "test_audio_url">) {
   if (!voice.test_audio_url) {
-    const hindi = profile.preferred_language.startsWith("hi");
-    const job = await api(`/voices/${voice.voice_profile_id}/test`, "POST", {
-      text: hindi ? "नमस्ते। यह मेरी आवाज़ का एक परीक्षण है।" : "Hello. This is a test of my preserved voice.",
-      language: hindi ? "hi-IN" : "en-IN",
-    });
+    const sample = voiceTestPhrase(profile.preferred_language);
+    const job = await api(`/voices/${voice.voice_profile_id}/test`, "POST", sample);
     await waitForJob(job.job_id);
   }
   await api(`/voices/${voice.voice_profile_id}/approve`, "POST", { approved: true });
