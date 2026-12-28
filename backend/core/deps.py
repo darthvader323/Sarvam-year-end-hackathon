@@ -77,7 +77,7 @@ def build_container(
 
     extraction_svc = MemoryExtractionService(repo, llm_svc)
     retrieval_svc = RetrievalService(repo, mayura_svc, settings, embeddings or EmbeddingService(settings))
-    interview_svc = InterviewService(repo, llm_svc)
+    interview_svc = InterviewService(repo, llm_svc, mayura_svc)
     chat_svc = GroundedChatService(
         repo=repo,
         retrieval=retrieval_svc,

@@ -5,7 +5,6 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { api, message } from "@/lib/api";
 import type { LifeEvent, MemoryDetail, MemorySummary, Profile } from "@/lib/types";
-import { Keepsake } from "./keepsakes";
 import { Busy, ConfirmDialog, ErrorNote, Modal, PageHead, Portrait, Skeleton } from "./ui";
 import { WavePlayer } from "./wave-player";
 
@@ -89,8 +88,6 @@ function Detail({ summary: item, role, onChange }: { summary: MemorySummary; rol
       </div>}
       {busy && <Busy text={busy} />}
       <ErrorNote text={error} />
-
-      {canEdit && <div className="panel"><Keepsake memory={item} text={memory.summary} /></div>}
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this memory?"
