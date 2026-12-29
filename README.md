@@ -96,33 +96,6 @@ A copy of someone's voice is a serious thing, so the app is built around their p
 
 ---
 
-## Screenshots
-
-### Landing & Sign In
-| Landing Page *(scrolling golden-hour meadow)* | Sign In |
-| :---: | :---: |
-| ![The Last Human landing page](docs/screenshots/landing.png) | ![The Last Human sign-in page](docs/screenshots/login.png) |
-
-### Family Dashboard & Memory Studio
-| Family Dashboard | Studio *(Hindi prompt & Documents button)* |
-| :---: | :---: |
-| ![Family dashboard](docs/screenshots/family.png) | ![Studio tab with Hindi starter question and Documents button](docs/screenshots/studio.png) |
-
-### Memory Archive & Voice Companion
-| Memory Archive | Talk with \<name\> *(Voice Companion)* |
-| :---: | :---: |
-| ![Memory archive with approved stories](docs/screenshots/archive.png) | ![Talk with DADA voice companion](docs/screenshots/talk.png) |
-
-### Life Graph *(Constellation & River of life)*
-| Constellation | River of life |
-| :---: | :---: |
-| ![Life Graph constellation](docs/screenshots/life-graph.png) | ![Life Graph river of life](docs/screenshots/river-of-life.png) |
-
-### Grounded Q&A *(Check the facts)*
-![Check the facts with English answer and cited Hindi/English sources](docs/screenshots/check-the-facts.png)
-
----
-
 ## Sarvam AI Integrations
 
 All Sarvam API calls run exclusively on the backend (`httpx`), never in the browser:
