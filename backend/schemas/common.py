@@ -1,41 +1,7 @@
 from datetime import date as DateType
-from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
-
-
-class PaginationMeta(BaseModel):
-    page: int
-    limit: int
-    total: int
-    has_next: bool
-
-
-class ResponseMeta(BaseModel):
-    request_id: str
-    pagination: PaginationMeta | None = None
-
-
-class ErrorDetail(BaseModel):
-    code: str
-    message: str
-    details: Any = None
-    request_id: str
-
-
-class ErrorEnvelope(BaseModel):
-    error: ErrorDetail
-
-
-class ProviderMetadata(BaseModel):
-    provider: str = "sarvam"
-    model: str
-    prompt_version: str | None = None
-    language: str | None = None
-    request_id: str | None = None
-    warnings: list[str] = Field(default_factory=list)
-    created_at: datetime | None = None
+from pydantic import BaseModel, field_validator
 
 
 def _normalize_certainty(value: Any, allowed: set[str], fallback: str = "unknown") -> str:

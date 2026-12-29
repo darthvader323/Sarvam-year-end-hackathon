@@ -30,15 +30,6 @@ class CompanionRequest(BaseModel):
     voice_profile_id: str | None = None
 
 
-class EvidenceSourceSchema(BaseModel):
-    memory_id: str
-    recording_id: str | None = None
-    excerpt: str
-    start_seconds: float | None = None
-    end_seconds: float | None = None
-    relevance_score: float | None = None
-
-
 class GroundedLLMOutput(BaseModel):
     answer: str
     language: str = "en-IN"

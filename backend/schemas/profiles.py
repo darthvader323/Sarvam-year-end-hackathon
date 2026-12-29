@@ -1,6 +1,4 @@
 from datetime import date as DateType
-from datetime import datetime
-from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -27,18 +25,3 @@ class ProfileUpdateRequest(BaseModel):
         if value is None or not value.strip():
             raise ValueError("This cannot be empty.")
         return value.strip()
-
-
-class ProfileResponse(BaseModel):
-    profile_id: str
-    display_name: str
-    full_name: str | None = None
-    preferred_language: str
-    date_of_birth: DateType | None = None
-    description: str | None = None
-    memory_count: int | None = None
-    recording_count: int | None = None
-    consents: list[dict[str, Any]] | None = None
-    family_members: list[dict[str, Any]] | None = None
-    created_at: datetime | str
-    updated_at: datetime | str | None = None
