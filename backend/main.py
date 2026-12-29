@@ -11,6 +11,7 @@ from core.errors import register_exception_handlers
 from core.logging import configure_logging
 from core.middleware import RateLimitMiddleware, RequestContextMiddleware
 from core.security import SupabaseJWTVerifier
+from services.audio import close_pooled_clients
 from routes import (
     chat,
     consent,
@@ -45,6 +46,8 @@ def create_app(
         shared_container.job_runner.recover_stale_jobs()
         yield
         shared_container.job_runner.shutdown(wait=False)
+        shared_container.db_pool.shutdown(wait=False)
+        close_pooled_clients()
 
     app = FastAPI(
         title=cfg.app_name,

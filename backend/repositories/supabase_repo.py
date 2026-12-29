@@ -300,10 +300,12 @@ class SupabaseRepository:
         )
         return res.data[0] if res.data else None
 
-    def list_recordings_for_profile(self, profile_id: str) -> list[dict[str, Any]]:
+    def list_recordings_for_profile(
+        self, profile_id: str, *, columns: str = "*"
+    ) -> list[dict[str, Any]]:
         res = (
             self.client.table("recordings")
-            .select("*")
+            .select(columns)
             .eq("profile_id", profile_id)
             .order("created_at", desc=True)
             .execute()
@@ -416,10 +418,11 @@ class SupabaseRepository:
         verification_status: str | None = None,
         page: int = 1,
         limit: int = 20,
+        columns: str = "*",
     ) -> tuple[list[dict[str, Any]], int]:
         query = (
             self.client.table("memories")
-            .select("*", count="exact")
+            .select(columns, count="exact")
             .eq("profile_id", profile_id)
         )
         if category:
@@ -574,29 +577,43 @@ class SupabaseRepository:
         return entities
 
     def list_entities_for_memory(self, memory_id: str) -> list[dict[str, Any]]:
+        return self.list_entities_for_memories([memory_id]).get(memory_id, [])
+
+    def list_entities_for_memories(
+        self, memory_ids: list[str]
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Batch-fetch entities for many memories in at most 2 round trips."""
+        unique_mids = list(dict.fromkeys(mid for mid in memory_ids if mid))
+        if not unique_mids:
+            return {}
         links = (
             self.client.table("memory_entities")
-            .select("entity_id, role_or_context")
-            .eq("memory_id", memory_id)
+            .select("memory_id, entity_id, role_or_context")
+            .in_("memory_id", unique_mids)
             .execute()
             .data
             or []
         )
         if not links:
-            return []
-        eids = [link["entity_id"] for link in links]
-        role_map = {link["entity_id"]: link.get("role_or_context") for link in links}
+            return {mid: [] for mid in unique_mids}
+        unique_eids = list(dict.fromkeys(link["entity_id"] for link in links))
         entities = (
             self.client.table("entities")
-            .select("*")
-            .in_("entity_id", eids)
+            .select("entity_id, profile_id, name, entity_type, relationship, description, certainty")
+            .in_("entity_id", unique_eids)
             .execute()
             .data
             or []
         )
-        for ent in entities:
-            ent["role_or_context"] = role_map.get(ent["entity_id"])
-        return entities
+        entity_map = {e["entity_id"]: e for e in entities}
+        grouped: dict[str, list[dict[str, Any]]] = {mid: [] for mid in unique_mids}
+        for link in links:
+            ent = entity_map.get(link["entity_id"])
+            if ent is not None:
+                item = dict(ent)
+                item["role_or_context"] = link.get("role_or_context")
+                grouped.setdefault(link["memory_id"], []).append(item)
+        return grouped
 
     # ---- Events ----
     def create_event(self, event: dict[str, Any]) -> dict[str, Any]:

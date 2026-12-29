@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, status
 
+from core.cache import profile_stats_key, timeline_prefix
 from core.deps import AppContainer, get_container, require_profile_access
 from core.errors import (
     BadRequestError,
@@ -98,6 +99,7 @@ def create_recording(
         resource_id=rec["recording_id"],
         profile_id=body.profile_id,
     )
+    container.cache.delete(profile_stats_key(body.profile_id))
     return ok(
         {
             "recording_id": rec["recording_id"],
@@ -119,7 +121,9 @@ def list_recordings(
     return ok(
         [
             {key: rec.get(key) for key in fields}
-            for rec in container.repo.list_recordings_for_profile(profile_id)
+            for rec in container.repo.list_recordings_for_profile(
+                profile_id, columns=",".join(fields)
+            )
         ]
     )
 
@@ -304,6 +308,8 @@ def delete_recording(
 ):
     rec = _get_authorized_recording(container, recording_id, user, FamilyRole.OWNER)
     container.repo.update_recording(recording_id, {"status": RecordingStatus.DELETING.value})
+    container.cache.delete(profile_stats_key(rec["profile_id"]))
+    container.cache.invalidate_prefix(timeline_prefix(rec["profile_id"]))
     job, _ = container.job_runner.enqueue(
         profile_id=rec["profile_id"],
         job_type=JobType.RECORDING_DELETION,

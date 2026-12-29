@@ -1,3 +1,4 @@
+import threading
 import time
 import uuid
 from collections import defaultdict, deque
@@ -49,18 +50,20 @@ class SlidingWindowRateLimiter:
     def __init__(self, max_requests: int, window_seconds: int = 60) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
+        self._lock = threading.Lock()
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
     def allow(self, key: str) -> bool:
         now = time.monotonic()
         cutoff = now - self.window_seconds
-        bucket = self._hits[key]
-        while bucket and bucket[0] < cutoff:
-            bucket.popleft()
-        if len(bucket) >= self.max_requests:
-            return False
-        bucket.append(now)
-        return True
+        with self._lock:
+            bucket = self._hits[key]
+            while bucket and bucket[0] < cutoff:
+                bucket.popleft()
+            if len(bucket) >= self.max_requests:
+                return False
+            bucket.append(now)
+            return True
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -78,17 +81,52 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     def __init__(self, app, settings: Settings) -> None:
         super().__init__(app)
+        self._settings = settings
         self._general = SlidingWindowRateLimiter(settings.rate_limit_requests_per_minute)
         self._expensive = SlidingWindowRateLimiter(settings.expensive_rate_limit_per_minute)
+
+    @staticmethod
+    def _resolve_client_ip(request: Request, trusted_proxy_hops: int) -> str:
+        fallback = request.client.host if request.client else "unknown"
+        if trusted_proxy_hops <= 0:
+            return fallback
+        xff = request.headers.get("X-Forwarded-For")
+        if not xff:
+            return fallback
+        hops = [part.strip() for part in xff.split(",") if part.strip()]
+        if not hops:
+            return fallback
+        # Walk from the right across trusted proxies so clients cannot spoof left-most entries.
+        idx = max(0, len(hops) - trusted_proxy_hops)
+        return hops[idx]
+
+    @staticmethod
+    def _verified_user_key(request: Request) -> str | None:
+        auth = request.headers.get("Authorization") or ""
+        if not auth.lower().startswith("bearer "):
+            return None
+        token = auth[7:].strip()
+        if not token:
+            return None
+        verifier = getattr(request.app.state, "jwt_verifier", None)
+        if verifier is None:
+            return None
+        try:
+            user = verifier.verify(token)
+            return f"user:{user.user_id}"
+        except Exception:
+            return None
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         path = request.url.path
         if path in ("/health", "/ready", "/docs", "/redoc", "/openapi.json"):
             return await call_next(request)
 
-        client_host = request.client.host if request.client else "unknown"
-        auth_prefix = (request.headers.get("Authorization") or "")[-16:]
-        key = f"{client_host}:{auth_prefix}"
+        # Authenticated requests key on verified JWT subject; invalid/missing tokens
+        # fall back to the resolved client IP so rotating junk tokens cannot bypass limits.
+        key = self._verified_user_key(request)
+        if key is None:
+            key = f"ip:{self._resolve_client_ip(request, self._settings.trusted_proxy_hops)}"
 
         is_expensive = request.method == "POST" and any(
             path.endswith(suffix) for suffix in self._EXPENSIVE_SUFFIXES
