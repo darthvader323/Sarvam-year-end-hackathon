@@ -21,6 +21,7 @@ from prompts.grounded_chat import (
 from repositories.base import DataRepository
 from schemas.chat import GroundedLLMOutput
 from services.bulbul_pro import BulbulProService
+from services.interview import _canonical_language
 from services.small_talk import small_talk_reply
 from services.stories import approved_stories, stories_block
 from services.retrieval import RetrievalCandidate, RetrievalService, _memory_details
@@ -110,6 +111,30 @@ _FOLLOW_UP = re.compile(
 def _is_follow_up(question: str) -> bool:
     """A short question that only makes sense after the one before it."""
     return len(question.split()) <= 8 and bool(_FOLLOW_UP.search(question.strip()))
+
+
+_SCRIPT_RANGES: tuple[tuple[str, str], ...] = (
+    ("hi-IN", r"[\u0900-\u097F]"),
+    ("bn-IN", r"[\u0980-\u09FF]"),
+    ("ta-IN", r"[\u0B80-\u0BFF]"),
+    ("te-IN", r"[\u0C00-\u0C7F]"),
+    ("kn-IN", r"[\u0C80-\u0CFF]"),
+    ("ml-IN", r"[\u0D00-\u0D7F]"),
+    ("gu-IN", r"[\u0A80-\u0AFF]"),
+    ("pa-IN", r"[\u0A00-\u0A7F]"),
+)
+
+
+def _dominant_script_language(text: str, default: str) -> str:
+    """Detect language by script character count so short quotes in another script don't hijack routing."""
+    best_lang = "en-IN"
+    best_count = len(re.findall(r"[A-Za-z]", text))
+    for code, pattern in _SCRIPT_RANGES:
+        count = len(re.findall(pattern, text))
+        if count > best_count:
+            best_count = count
+            best_lang = code
+    return best_lang if best_count > 0 else default
 
 
 class GroundedChatService:
@@ -323,6 +348,8 @@ class GroundedChatService:
             # Never return an "answered" state without verified retrieved evidence.
             answer_status = AnswerStatus.INSUFFICIENT_EVIDENCE.value
             answer_text = _insufficient_reply(response_language)
+        elif answer_text:
+            answer_text = self._ensure_response_language(answer_text, response_language)
 
         audio_ref: dict[str, Any] | None = None
         narration_id: str | None = None
@@ -471,6 +498,7 @@ class GroundedChatService:
         if not answer:
             raise UpstreamProviderError(code="LLM_EMPTY_REPLY", message="The companion had no reply. Please try again.")
         answer = _without_unasked_ai_talk(answer, message)
+        answer = self._ensure_response_language(answer, response_language)
         cited = parsed.get("evidence_ids")
         known = set(blocks) | {m["memory_id"] for story in stories for m in story["memories"]}
         used = [mid for mid in cited if isinstance(mid, str) and mid in known] if isinstance(cited, list) else []
@@ -484,6 +512,37 @@ class GroundedChatService:
             "speech_id": self._queue_speech(profile_id, actor_user_id, answer, response_language, voice_profile_id)
             if generate_audio else None,
         }
+
+    def _ensure_response_language(self, text: str, response_language: str) -> str:
+        """Translate when the LLM mirrors the question's script instead of response_language."""
+        target = _canonical_language(response_language)
+        if not text.strip() or not target:
+            return text
+        mayura = getattr(self.retrieval, "mayura", None)
+        mayura_settings = getattr(mayura, "settings", None)
+        if mayura is None or (mayura_settings is not None and not mayura_settings.sarvam_configured):
+            return text
+        detected = _dominant_script_language(text, default=target)
+        # Hindi and Marathi share Devanagari; avoid unnecessary translation for Marathi output.
+        if detected == target or (target == "mr-IN" and detected == "hi-IN"):
+            return text
+        try:
+            res = mayura.translate(text, source_language_code=detected, target_language_code=target)
+            translated = (res.translated_text or "").strip()
+            if translated:
+                return translated
+        except Exception as exc:
+            logger.warning(
+                "Failed to translate mismatched chat response language",
+                extra={
+                    "structured": {
+                        "detected_script": detected,
+                        "target_language": target,
+                        "exception_type": type(exc).__name__,
+                    }
+                },
+            )
+        return text
 
     def _approved_voice(self, profile_id: str, voice_profile_id: str) -> dict[str, Any]:
         """The cloned voice, only while permission holds and it is approved."""
