@@ -2,6 +2,13 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, Response, status
 
+from core.cache import (
+    MAX_SIGNED_URL_CACHE_SECONDS,
+    VOICE_METADATA_TTL_SECONDS,
+    signed_url_key,
+    signed_url_prefix,
+    voices_key,
+)
 from core.deps import AppContainer, get_container, require_profile_access
 from core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from core.responses import ok
@@ -29,23 +36,41 @@ def _get_authorized_voice(
     return vp
 
 
-def _sanitize_voice_profile(vp: dict, container: AppContainer) -> dict:
+def _get_signed_voice_url(container: AppContainer, profile_id: str, storage_path: str) -> str:
+    bucket = container.settings.supabase_storage_bucket_audio
+    ttl = max(1, min(container.settings.signed_url_expires_seconds - 30, MAX_SIGNED_URL_CACHE_SECONDS))
+    key = signed_url_key(profile_id, bucket, storage_path)
+    cached = container.cache.get(key)
+    if cached is not None:
+        return cached
+    url = container.storage.create_signed_download_url(
+        bucket, storage_path, container.settings.signed_url_expires_seconds
+    )
+    container.cache.set(key, url, ttl)
+    return url
+
+
+def _sanitize_voice_profile(
+    vp: dict,
+    container: AppContainer,
+    *,
+    has_consent: bool | None = None,
+    test_audio_url: str | None = None,
+) -> dict:
     """Never expose raw provider voice identifiers or stale audio for revoked/deleted profiles."""
-    test_audio_url = None
+    resolved_url = test_audio_url
     is_active = vp.get("status") not in (
         VoiceProfileStatus.REVOKED.value,
         VoiceProfileStatus.DELETED.value,
     )
-    if (
-        is_active
-        and vp.get("test_audio_storage_path")
-        and container.repo.has_active_consent(vp["profile_id"], ConsentType.VOICE_CLONING.value)
-    ):
-        test_audio_url = container.storage.create_signed_download_url(
-            container.settings.supabase_storage_bucket_audio,
-            vp["test_audio_storage_path"],
-            container.settings.signed_url_expires_seconds,
+    if resolved_url is None and is_active and vp.get("test_audio_storage_path"):
+        allowed = (
+            has_consent
+            if has_consent is not None
+            else container.repo.has_active_consent(vp["profile_id"], ConsentType.VOICE_CLONING.value)
         )
+        if allowed:
+            resolved_url = _get_signed_voice_url(container, vp["profile_id"], vp["test_audio_storage_path"])
     return {
         "voice_profile_id": vp["voice_profile_id"],
         "profile_id": vp["profile_id"],
@@ -56,12 +81,17 @@ def _sanitize_voice_profile(vp: dict, container: AppContainer) -> dict:
         "approved_at": vp.get("approved_at"),
         "revoked_at": vp.get("revoked_at"),
         "provider_deletion_status": vp.get("provider_deletion_status"),
-        "test_audio_url": test_audio_url,
+        "test_audio_url": resolved_url,
         "error_message": vp.get("error_message"),
         "is_ai_generated_disclosure_required": True,
         "created_at": vp["created_at"],
         "updated_at": vp["updated_at"],
     }
+
+
+def _invalidate_voice_cache(container: AppContainer, profile_id: str) -> None:
+    container.cache.delete(voices_key(profile_id))
+    container.cache.invalidate_prefix(signed_url_prefix(profile_id))
 
 
 @router.post("/create", status_code=status.HTTP_202_ACCEPTED)
@@ -144,6 +174,7 @@ def create_voice_profile(
             "created_by": user.user_id,
         }
     )
+    _invalidate_voice_cache(container, body.profile_id)
 
     job, was_existing = container.job_runner.enqueue(
         profile_id=body.profile_id,
@@ -187,11 +218,54 @@ def list_voice_profiles(
     container: AppContainer = Depends(get_container),
 ):
     require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    vkey = voices_key(profile_id)
+    cached_voices = container.cache.get(vkey)
+    consent_fut = container.db_pool.submit(
+        container.repo.has_active_consent, profile_id, ConsentType.VOICE_CLONING.value
+    )
+    if cached_voices is not None:
+        raw_voices = cached_voices
+    else:
+        raw_voices = container.repo.list_voice_profiles_for_profile(profile_id)
+        # Skip caching while any voice is still transitioning so polling sees updates immediately.
+        settled = all(
+            vp.get("status") != VoiceProfileStatus.PROCESSING.value
+            and not (vp.get("status") == VoiceProfileStatus.READY.value and not vp.get("test_audio_storage_path"))
+            for vp in raw_voices
+        )
+        if settled:
+            container.cache.set(vkey, raw_voices, VOICE_METADATA_TTL_SECONDS)
+    has_consent = consent_fut.result()
+
+    active_voices = [
+        vp for vp in raw_voices if vp.get("status") != VoiceProfileStatus.DELETED.value
+    ]
+    url_futures = {}
+    if has_consent:
+        for vp in active_voices:
+            if (
+                vp.get("status") != VoiceProfileStatus.REVOKED.value
+                and vp.get("test_audio_storage_path")
+            ):
+                url_futures[vp["voice_profile_id"]] = container.db_pool.submit(
+                    _get_signed_voice_url,
+                    container,
+                    profile_id,
+                    vp["test_audio_storage_path"],
+                )
     return ok(
         [
-            _sanitize_voice_profile(vp, container)
-            for vp in container.repo.list_voice_profiles_for_profile(profile_id)
-            if vp.get("status") != VoiceProfileStatus.DELETED.value
+            _sanitize_voice_profile(
+                vp,
+                container,
+                has_consent=has_consent,
+                test_audio_url=(
+                    url_futures[vp["voice_profile_id"]].result()
+                    if vp["voice_profile_id"] in url_futures
+                    else None
+                ),
+            )
+            for vp in active_voices
         ]
     )
 
@@ -237,6 +311,7 @@ def generate_test_audio(
         created_by=user.user_id,
         idempotency_key=idempotency_key,
     )
+    _invalidate_voice_cache(container, vp["profile_id"])
     return ok(
         {
             "job_id": job["job_id"],
@@ -291,7 +366,8 @@ def approve_voice_profile(
         resource_id=voice_profile_id,
         profile_id=vp["profile_id"],
     )
-    return ok(_sanitize_voice_profile(updated, container))
+    _invalidate_voice_cache(container, vp["profile_id"])
+    return ok(_sanitize_voice_profile(updated, container, has_consent=True))
 
 
 @router.delete("/{voice_profile_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -305,4 +381,5 @@ def delete_voice_profile(
         voice_profile=vp,
         actor_user_id=user.user_id,
     )
+    _invalidate_voice_cache(container, vp["profile_id"])
     return Response(status_code=status.HTTP_204_NO_CONTENT)

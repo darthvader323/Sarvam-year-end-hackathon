@@ -315,7 +315,9 @@ class InMemoryRepository:
             rec = self.recordings.get(recording_id)
             return copy.deepcopy(rec) if rec else None
 
-    def list_recordings_for_profile(self, profile_id: str) -> list[dict[str, Any]]:
+    def list_recordings_for_profile(
+        self, profile_id: str, *, columns: str = "*"
+    ) -> list[dict[str, Any]]:
         with self._lock:
             return [
                 copy.deepcopy(r)
@@ -446,6 +448,7 @@ class InMemoryRepository:
         verification_status: str | None = None,
         page: int = 1,
         limit: int = 20,
+        columns: str = "*",
     ) -> tuple[list[dict[str, Any]], int]:
         with self._lock:
             items = [m for m in self.memories.values() if m["profile_id"] == profile_id]
@@ -640,16 +643,26 @@ class InMemoryRepository:
             return result
 
     def list_entities_for_memory(self, memory_id: str) -> list[dict[str, Any]]:
+        return self.list_entities_for_memories([memory_id]).get(memory_id, [])
+
+    def list_entities_for_memories(
+        self, memory_ids: list[str]
+    ) -> dict[str, list[dict[str, Any]]]:
+        unique_mids = list(dict.fromkeys(mid for mid in memory_ids if mid))
+        if not unique_mids:
+            return {}
+        target_set = set(unique_mids)
         with self._lock:
-            result = []
+            grouped: dict[str, list[dict[str, Any]]] = {mid: [] for mid in unique_mids}
             for me in self.memory_entities:
-                if me["memory_id"] == memory_id:
+                mid = me["memory_id"]
+                if mid in target_set:
                     ent = self.entities.get(me["entity_id"])
                     if ent:
                         item = copy.deepcopy(ent)
                         item["role_or_context"] = me.get("role_or_context")
-                        result.append(item)
-            return result
+                        grouped[mid].append(item)
+            return grouped
 
     # ---- Events ----
     def create_event(self, event: dict[str, Any]) -> dict[str, Any]:

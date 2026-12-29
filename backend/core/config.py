@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     # Rate Limiting
     rate_limit_requests_per_minute: int = Field(default=300, ge=1)
     expensive_rate_limit_per_minute: int = Field(default=40, ge=1)
+    # Number of trusted reverse proxies appending to X-Forwarded-For (0 = ignore header).
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=5)
 
     @property
     def effective_jwt_issuer(self) -> str:

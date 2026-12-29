@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Response, status
 
+from core.cache import signed_url_prefix, voices_key
 from core.deps import AppContainer, get_container, require_profile_access
 from core.responses import ok
 from core.security import AuthenticatedUser, get_current_user
@@ -45,6 +46,9 @@ def record_consent(
     )
     if body.consent_type == ConsentType.VOICE_CLONING and not body.granted:
         _disable_active_voice_profiles(container, profile_id, user.user_id)
+    if body.consent_type == ConsentType.VOICE_CLONING:
+        container.cache.delete(voices_key(profile_id))
+        container.cache.invalidate_prefix(signed_url_prefix(profile_id))
     record_audit_event(
         container.repo,
         actor_user_id=user.user_id,
@@ -90,6 +94,8 @@ def revoke_consent(
     )
     if consent_type == ConsentType.VOICE_CLONING:
         _disable_active_voice_profiles(container, profile_id, user.user_id)
+        container.cache.delete(voices_key(profile_id))
+        container.cache.invalidate_prefix(signed_url_prefix(profile_id))
     record_audit_event(
         container.repo,
         actor_user_id=user.user_id,

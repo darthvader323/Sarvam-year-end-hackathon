@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Query
 
+from core.cache import TIMELINE_TTL_SECONDS, timeline_key
 from core.deps import AppContainer, get_container, require_profile_access
 from core.errors import NotFoundError
 from core.responses import ok
@@ -18,16 +19,27 @@ def get_timeline(
     user: AuthenticatedUser = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ):
+    # Authorization always runs BEFORE cache access.
     require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    cache_key = timeline_key(profile_id, category, period, verification_status)
+    cached = container.cache.get(cache_key)
+    if cached is not None:
+        return ok(cached)
+
     events = container.repo.list_events_for_profile(
         profile_id,
         category=category,
         period=period,
         verification_status=verification_status,
     )
+    entities_by_memory = (
+        container.repo.list_entities_for_memories([ev["memory_id"] for ev in events])
+        if events
+        else {}
+    )
     enriched = []
     for ev in events:
-        entities = container.repo.list_entities_for_memory(ev["memory_id"])
+        entities = entities_by_memory.get(ev["memory_id"], [])
         enriched.append(
             {
                 "event_id": ev["event_id"],
@@ -46,7 +58,9 @@ def get_timeline(
                 "verification_status": ev.get("verification_status", "needs_review"),
             }
         )
-    return ok({"profile_id": profile_id, "events": enriched})
+    payload = {"profile_id": profile_id, "events": enriched}
+    container.cache.set(cache_key, payload, TIMELINE_TTL_SECONDS)
+    return ok(payload)
 
 
 @router.get("/entities/{profile_id}")

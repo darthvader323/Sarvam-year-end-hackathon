@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import Depends, Request
 
+from core.cache import TTLCache
 from core.config import Settings
 from core.database import create_supabase_client
 from core.errors import ConflictError, NotFoundError
@@ -45,6 +47,10 @@ class AppContainer:
     chat: GroundedChatService
     deletion: DeletionService
     job_runner: JobRunner
+    cache: TTLCache = field(default_factory=TTLCache)
+    db_pool: ThreadPoolExecutor = field(
+        default_factory=lambda: ThreadPoolExecutor(max_workers=16, thread_name_prefix="db-io")
+    )
 
 
 def build_container(
@@ -120,11 +126,35 @@ def build_container(
         chat=chat_svc,
         deletion=deletion_svc,
         job_runner=runner,
+        cache=TTLCache(),
+        db_pool=ThreadPoolExecutor(max_workers=16, thread_name_prefix="db-io"),
     )
 
 
 def get_container(request: Request) -> AppContainer:
     return request.app.state.container
+
+
+def require_profile_access_with_role(
+    container: AppContainer,
+    profile_id: str,
+    user: AuthenticatedUser,
+    minimum_role: FamilyRole = FamilyRole.VIEWER,
+) -> tuple[dict[str, Any], str]:
+    """Fetch profile and member role concurrently to save one cross-region round trip."""
+    profile_fut = container.db_pool.submit(container.repo.get_profile, profile_id)
+    role_fut = container.db_pool.submit(container.repo.get_member_role, profile_id, user.user_id)
+    profile = profile_fut.result()
+    role = role_fut.result()
+    if not profile:
+        raise NotFoundError("PROFILE_NOT_FOUND", "The requested profile could not be found.")
+    ensure_role(role, minimum_role)
+    if profile.get("status") != ProfileStatus.ACTIVE.value:
+        raise ConflictError(
+            "PROFILE_DELETING",
+            "This profile is currently being deleted and cannot accept new requests.",
+        )
+    return profile, role
 
 
 def require_profile_access(
@@ -133,14 +163,5 @@ def require_profile_access(
     user: AuthenticatedUser,
     minimum_role: FamilyRole = FamilyRole.VIEWER,
 ) -> dict[str, Any]:
-    profile = container.repo.get_profile(profile_id)
-    if not profile:
-        raise NotFoundError("PROFILE_NOT_FOUND", "The requested profile could not be found.")
-    role = container.repo.get_member_role(profile_id, user.user_id)
-    ensure_role(role, minimum_role)
-    if profile.get("status") != ProfileStatus.ACTIVE.value:
-        raise ConflictError(
-            "PROFILE_DELETING",
-            "This profile is currently being deleted and cannot accept new requests.",
-        )
+    profile, _ = require_profile_access_with_role(container, profile_id, user, minimum_role)
     return profile
