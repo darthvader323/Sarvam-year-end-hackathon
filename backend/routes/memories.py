@@ -13,6 +13,7 @@ from schemas.memories import (
     MemoryVerifyRequest,
 )
 from services.audit import record_audit_event
+from services.documents import author_of, is_document
 from services.memory_extraction import reindex_memory_chunks
 
 router = APIRouter(tags=["Memories"])
@@ -174,9 +175,13 @@ def get_memory_detail(
         if mem.get("source_transcript_id")
         else container.repo.get_latest_transcript_for_recording(mem["source_recording_id"])
     )
+    source = container.repo.get_recording(mem["source_recording_id"])
     return ok(
         {
             **mem,
+            "source_document": {
+                "recording_id": source["recording_id"], "title": source.get("title"), "author": author_of(source),
+            } if is_document(source) else None,
             "people": [e for e in entities if e.get("entity_type") == "person"],
             "places": [e for e in entities if e.get("entity_type") == "place"],
             "events": events,
@@ -266,7 +271,7 @@ def get_memory_sources(
     mem = _get_authorized_memory(container, memory_id, user, FamilyRole.VIEWER)
     rec = container.repo.get_recording(mem["source_recording_id"])
     audio_url = None
-    if rec and rec.get("storage_path") and rec.get("status") not in ("created", "uploading"):
+    if rec and not is_document(rec) and rec.get("storage_path") and rec.get("status") not in ("created", "uploading"):
         audio_url = container.storage.create_signed_download_url(
             container.settings.supabase_storage_bucket_recordings,
             rec["storage_path"],

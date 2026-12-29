@@ -28,6 +28,9 @@ from services.storage import (
     verify_audio_magic_bytes,
 )
 
+from services.documents import MAX_TEXT, is_document
+from services.redaction import hide_numbers
+
 router = APIRouter(prefix="/recordings", tags=["Recordings & Transcription"])
 
 
@@ -56,6 +59,8 @@ def create_recording(
             "Explicit story_storage consent is required before creating a recording.",
             code="STORY_CONSENT_REQUIRED",
         )
+    if body.recording_type.value == "document":
+        raise BadRequestError("USE_DOCUMENTS", "Add documents through the documents endpoint.")
     mime = body.mime_type.lower().strip()
     if mime not in container.settings.allowed_audio_mime_types:
         raise UnsupportedMediaTypeError(f"Audio media type '{mime}' is not supported.")
@@ -120,6 +125,7 @@ def list_recordings(
         [
             {key: rec.get(key) for key in fields}
             for rec in container.repo.list_recordings_for_profile(profile_id)
+            if not is_document(rec)
         ]
     )
 
@@ -280,6 +286,8 @@ def get_audio_url(
     container: AppContainer = Depends(get_container),
 ):
     rec = _get_authorized_recording(container, recording_id, user, FamilyRole.VIEWER)
+    if is_document(rec):
+        raise BadRequestError("NOT_AUDIO", "This is a document, not a recording.")
     if rec["status"] in (RecordingStatus.CREATED.value, RecordingStatus.UPLOADING.value):
         raise ConflictError("RECORDING_NOT_UPLOADED", "Recording audio has not been uploaded yet.")
     signed_url = container.storage.create_signed_download_url(
@@ -339,6 +347,8 @@ def start_transcription(
             "Story storage consent is required for transcription.",
             code="STORY_CONSENT_REQUIRED",
         )
+    if is_document(rec):
+        raise BadRequestError("NOT_AUDIO", "This is a document, not a recording.")
     if rec["status"] in (RecordingStatus.CREATED.value, RecordingStatus.UPLOADING.value):
         raise ConflictError(
             "RECORDING_NOT_UPLOADED",
@@ -374,7 +384,10 @@ def get_transcript(
     user: AuthenticatedUser = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ):
-    _get_authorized_recording(container, recording_id, user, FamilyRole.VIEWER)
+    rec = _get_authorized_recording(container, recording_id, user, FamilyRole.VIEWER)
+    # A document's full text is checked by someone who can edit before the family relies on it.
+    if is_document(rec):
+        _get_authorized_recording(container, recording_id, user, FamilyRole.EDITOR)
     transcript = container.repo.get_latest_transcript_for_recording(recording_id)
     if not transcript:
         raise NotFoundError(
@@ -407,13 +420,21 @@ def correct_transcript(
     original = container.repo.get_latest_transcript_for_recording(recording_id)
     if not original:
         raise NotFoundError("TRANSCRIPT_NOT_FOUND", "No transcript is available for this recording yet.")
+    text = body.text.strip()
+    if is_document(rec):
+        memories, _ = container.repo.list_memories(rec["profile_id"], page=1, limit=100)
+        if any(m.get("source_recording_id") == recording_id for m in memories):
+            raise ConflictError("DOCUMENT_ALREADY_ADDED", "This document is already part of their story. Delete it and add it again to change its words.")
+        if len(text) > MAX_TEXT:
+            raise BadRequestError("DOCUMENT_TOO_LONG", "That is too much text for one document. Please add it in parts.")
+        text, _ = hide_numbers(text)
     corrected = container.repo.create_transcript(
         {
             "recording_id": recording_id,
             "profile_id": rec["profile_id"],
             "language": original["language"],
             "mode": original.get("mode") or "transcribe",
-            "verbatim_transcript": body.text.strip(),
+            "verbatim_transcript": text,
             "cleaned_transcript": None,
             "segments": original.get("segments") or [],
             "provider_metadata": {"corrected_from": original["transcript_id"], "corrected_by": user.user_id},

@@ -3,7 +3,7 @@
 import { MapPin, Mic, Plus, User, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { api, message } from "@/lib/api";
+import { api, message, peek } from "@/lib/api";
 import type { Entity, LifeEvent, Profile } from "@/lib/types";
 import { pretty } from "./memories";
 import { ErrorNote, Portrait, Skeleton } from "./ui";
@@ -80,7 +80,7 @@ function spread(wanted: number[]) {
 }
 
 /** Their photograph in the middle, memories around it, and the people and places those share. */
-function Constellation({ profile, stars, selected, onSelect }: { profile: Profile; stars: Star[]; selected: string; onSelect: (id: string) => void }) {
+function Constellation({ profile, stars, still, selected, onSelect }: { profile: Profile; stars: Star[]; still: boolean; selected: string; onSelect: (id: string) => void }) {
   const [ref, { w, h }] = useSize();
   const [lit, setLit] = useState("");
 
@@ -132,7 +132,7 @@ function Constellation({ profile, stars, selected, onSelect }: { profile: Profil
         <>
           <svg aria-hidden className="absolute inset-0" width={w} height={h}>
             {stars.map((s, i) => (
-              <motion.line key={s.id} x1={cx} y1={cy} x2={starAt[i].x} y2={starAt[i].y} stroke="#f8a68e" strokeWidth={glows(i) ? 1.6 : 0.6} opacity={glows(i) ? 0.9 : 0.25} initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.8, delay: i * 0.06 }} />
+              <motion.line key={s.id} x1={cx} y1={cy} x2={starAt[i].x} y2={starAt[i].y} stroke="#f8a68e" strokeWidth={glows(i) ? 1.6 : 0.6} opacity={glows(i) ? 0.9 : 0.25} initial={still ? false : { pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.8, delay: i * 0.06 }} />
             ))}
             {!narrow && outer.flatMap((n, i) => n.stars.map((s) => (
               <line key={`${n.entity.entity_id}-${s}`} x1={starAt[s].x} y1={starAt[s].y} x2={entityAt[i].x} y2={entityAt[i].y} stroke="#171717" strokeWidth={1} strokeDasharray="2 4" opacity={glows(s) && glowsEntity(i) ? 0.45 : 0.08} />
@@ -153,7 +153,7 @@ function Constellation({ profile, stars, selected, onSelect }: { profile: Profil
               onPointerLeave={(e) => e.pointerType === "mouse" && setLit("")}
               className="group absolute z-10 flex -translate-x-1/2 -translate-y-1/2 cursor-pointer flex-col items-center gap-1"
               style={{ left: starAt[i].x, top: starAt[i].y, opacity: glows(i) ? 1 : 0.35 }}
-              initial={{ scale: 0 }}
+              initial={still ? false : { scale: 0 }}
               animate={{ scale: 1 }}
               transition={{ delay: 0.3 + i * 0.06, type: "spring", stiffness: 260, damping: 18 }}
             >
@@ -165,7 +165,7 @@ function Constellation({ profile, stars, selected, onSelect }: { profile: Profil
           {!narrow && outer.map((n, i) => {
             const Icon = n.place ? MapPin : User;
             return (
-              <motion.button key={n.entity.entity_id} {...chip(n)} className={`absolute -translate-x-1/2 -translate-y-1/2 ${chipStyle(n.place)}`} style={{ left: entityAt[i].x, top: entityAt[i].y }} initial={{ opacity: 0 }} animate={{ opacity: glowsEntity(i) ? 1 : 0.3 }} transition={{ delay: 0.2 }}>
+              <motion.button key={n.entity.entity_id} {...chip(n)} className={`absolute -translate-x-1/2 -translate-y-1/2 ${chipStyle(n.place)}`} style={{ left: entityAt[i].x, top: entityAt[i].y }} initial={still ? false : { opacity: 0 }} animate={{ opacity: glowsEntity(i) ? 1 : 0.3 }} transition={{ delay: 0.2 }}>
                 <Icon size={11} className="shrink-0" /><span className="truncate">{n.entity.name}</span>
               </motion.button>
             );
@@ -190,7 +190,7 @@ function Constellation({ profile, stars, selected, onSelect }: { profile: Profil
 }
 
 /** Life in stages along a winding path; stages with nothing yet ask to be recorded. */
-function River({ stars, onSelect, onRecord }: { stars: Star[]; onSelect: (id: string) => void; onRecord?: (topic?: string) => void }) {
+function River({ stars, still, onSelect, onRecord }: { stars: Star[]; still: boolean; onSelect: (id: string) => void; onRecord?: (topic?: string) => void }) {
   const stages = STAGES.map((s) => ({ ...s, stars: stars.filter((m) => s.categories.includes(m.category ?? "")) }));
   const elsewhere = stars.filter((m) => !STAGES.some((s) => s.categories.includes(m.category ?? "")));
   if (elsewhere.length) stages.push({ name: "Other moments", categories: [], stars: elsewhere });
@@ -228,7 +228,7 @@ function River({ stars, onSelect, onRecord }: { stars: Star[]; onSelect: (id: st
         </div>
         <div className="relative">
           <svg aria-hidden className="absolute inset-0 size-full" viewBox="0 0 1000 100" preserveAspectRatio="none">
-            <motion.path d={path} fill="none" stroke="#fbd5c9" strokeWidth={14} strokeLinecap="round" vectorEffect="non-scaling-stroke" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.4 }} />
+            <motion.path d={path} fill="none" stroke="#fbd5c9" strokeWidth={14} strokeLinecap="round" vectorEffect="non-scaling-stroke" initial={still ? false : { pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.4 }} />
             <path d={path} fill="none" stroke="#f8a68e" strokeWidth={2} strokeDasharray="6 8" vectorEffect="non-scaling-stroke" />
           </svg>
           {stages.map((s, i) => (
@@ -271,17 +271,21 @@ function Detail({ star, onClose }: { star: Star; onClose: () => void }) {
   );
 }
 
+const shownEvents = (t: { events: LifeEvent[] }) => t.events.filter((e) => e.verification_status !== "rejected");
+
 export function LifeGraph({ profile, onRecord }: { profile: Profile; onRecord?: (topic?: string) => void }) {
-  const [events, setEvents] = useState<LifeEvent[] | null>(null);
+  const path = `/timeline/${profile.profile_id}`;
+  const [before] = useState(() => peek<{ events: LifeEvent[] }>(path));
+  const [events, setEvents] = useState<LifeEvent[] | null>(() => (before ? shownEvents(before) : null));
   const [view, setView] = useState<"stars" | "river">("stars");
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api<{ events: LifeEvent[] }>(`/timeline/${profile.profile_id}`)
-      .then((t) => setEvents(t.events.filter((e) => e.verification_status !== "rejected")))
+    api<{ events: LifeEvent[] }>(path)
+      .then((t) => setEvents(shownEvents(t)))
       .catch((e) => setError(message(e)));
-  }, [profile.profile_id]);
+  }, [path]);
 
   const stars = toStars(events ?? [], profile.display_name);
   const star = stars.find((s) => s.id === selected);
@@ -303,8 +307,8 @@ export function LifeGraph({ profile, onRecord }: { profile: Profile; onRecord?: 
           {onRecord && <button className="btn" onClick={() => onRecord()}><Plus size={14} /> Record a story</button>}
         </div>
       )}
-      {stars.length > 0 && view === "stars" && <Constellation profile={profile} stars={stars} selected={selected} onSelect={setSelected} />}
-      {stars.length > 0 && view === "river" && <River stars={stars} onSelect={setSelected} onRecord={onRecord} />}
+      {stars.length > 0 && view === "stars" && <Constellation profile={profile} stars={stars} still={!!before} selected={selected} onSelect={setSelected} />}
+      {stars.length > 0 && view === "river" && <River stars={stars} still={!!before} onSelect={setSelected} onRecord={onRecord} />}
       <AnimatePresence>{star && <Detail key={star.id} star={star} onClose={() => setSelected("")} />}</AnimatePresence>
     </div>
   );

@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, message, uploadRecording, waitForJob } from "@/lib/api";
 import { copyFromStudio } from "@/lib/voice-copy";
+import { Documents } from "./documents";
 import type { InterviewCategory, MemorySummary, Profile, Recording } from "@/lib/types";
 import { InterviewReview, type Answer } from "./interview-review";
 import { LiveInterview, type LiveTurnResult } from "./live-interview";
@@ -250,6 +251,9 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
           </li>
         ))}
       </ol>
+      <div className="flex justify-center lg:justify-start">
+        <Documents profile={profile} onChange={refresh} />
+      </div>
       </div>
       <div className="min-w-0 space-y-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
       <div className="space-y-3 text-center">

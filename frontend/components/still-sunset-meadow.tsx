@@ -105,6 +105,8 @@ export interface MeadowBlushProps {
     cloudSpeed?: number
     /** The day-and-night cycle. */
     day?: Partial<DayCycle>
+    /** Read every frame; overrides day.time. */
+    timeRef?: { readonly current: number }
     style?: CSSProperties
 }
 
@@ -174,7 +176,7 @@ const C = {
 
 /** Noon and midnight. The sunset palette is the panel's Sky; these are what the day blends through either side of it. */
 const DAY_SKY = { top: hex("#5E9BE6"), horizon: hex("#BCD9F2"), glow: hex("#FFF4DC") }
-const NIGHT_SKY = { top: hex("#060A20"), horizon: hex("#1A2350"), glow: hex("#9DB0F0") }
+const NIGHT_SKY = { top: hex("#24163A"), horizon: hex("#8A4A68"), glow: hex("#F4B8C4") }
 /** Light on the land: noon, sunset (as sampled), night. */
 const LIGHT_DAY: RGB = [1.1, 1.1, 1.08]
 const LIGHT_NIGHT: RGB = [0.22, 0.27, 0.46]
@@ -814,29 +816,42 @@ void main() {
     vec2 cell = floor(sg);
     float hs = h21(cell);
     vec2 sd = abs(fract(sg) - (vec2(h21(cell + 3.1), h21(cell + 7.7)) * 0.6 + 0.2));
-    float star = step(0.982, hs) * step(max(sd.x, sd.y), 0.07 + 0.09 * h21(cell + 1.7));
+    float star = step(0.982, hs) * smoothstep(0.07 + 0.09 * h21(cell + 1.7), 0.0, length(sd));
     star *= 0.55 + 0.45 * sin(uClock * (1.5 + hs * 3.0) + hs * 40.0);
     c += vec3(0.92, 0.95, 1.0) * star * uNight * (1.0 - smoothstep(0.55, 0.95, t));
-    // thin wisps, stretched along the horizon
-    vec2 sp = vec2(p.x * 1.3 + uTime * 0.004, p.y * 15.0);
-    float n = fbm(sp + fbm(sp * 0.5) * 1.6);
-    float band = smoothstep(0.12, 0.3, t) * (1.0 - smoothstep(0.86, 1.0, t));
-    vec3 wisp = mix(mix(uHor, vec3(1.0, 0.88, 0.8), 0.45), uGlow, g2);
-    c = mix(c, wisp, smoothstep(0.55, 0.8, n) * band * 0.4 * (1.0 - 0.7 * uNight));
-    // the square moon, with a few darker texels for its seas
+    // the moon: a shaded disc with soft grey seas
     vec2 mq = p - uMoonPos;
-    vec2 msq = abs(mq) - vec2(uSunSize * 0.42);
-    float mbox = max(msq.x, msq.y);
-    float moonM = (1.0 - smoothstep(-0.0015, 0.0015, mbox)) * uMoonK;
-    float sea = step(0.7, h21(floor((mq / (uSunSize * 0.84) + 0.5) * 6.0) + 5.0)) * 0.16;
-    c += vec3(0.55, 0.65, 1.0) * exp(-max(mbox, 0.0) / 0.03) * 0.25 * uMoonK;
-    c = mix(c, vec3(0.9, 0.93, 1.0) - sea, moonM);
-    // the square sun
-    vec2 sq = abs(q) - vec2(uSunSize * 0.5);
-    float box = max(sq.x, sq.y);
-    float sunM = 1.0 - smoothstep(-0.0015, 0.0015, box);
-    c += uGlow * exp(-max(box, 0.0) / 0.014) * 0.35 * uSunK;
-    c = mix(c, uSun, sunM);
+    float mr = uSunSize * 0.55;
+    float md = length(mq);
+    float moonM = (1.0 - smoothstep(mr - 0.0015, mr + 0.0015, md)) * uMoonK;
+    float seas = moonM > 0.0 ? smoothstep(0.45, 0.75, fbm(mq / mr * 2.2 + 7.0)) * 0.22 + fbm(mq / mr * 7.0) * 0.08 : 0.0;
+    float limb = sqrt(max(0.0, 1.0 - md * md / (mr * mr)));
+    vec3 moonC = vec3(1.0, 0.96, 0.92) * (0.82 + 0.22 * limb) - seas;
+    c += vec3(0.95, 0.75, 0.85) * exp(-max(md - mr, 0.0) / 0.035) * 0.3 * uMoonK;
+    c = mix(c, moonC, moonM);
+    // the sun: a white-hot disc, warmer at its rim while low, inside a corona
+    float sr = uSunSize * 0.62;
+    float sd2 = length(q);
+    float sunM = 1.0 - smoothstep(sr * 0.72, sr * 1.25, sd2);
+    float out_ = max(sd2 - sr, 0.0);
+    c += uGlow * (exp(-out_ / 0.018) * 0.5 + exp(-out_ / 0.09) * 0.2) * uSunK;
+    vec3 rim = mix(vec3(1.0, 0.98, 0.86), vec3(1.0, 0.86, 0.56), uGold);
+    vec3 disc = mix(vec3(1.0, 1.0, 0.98), rim, smoothstep(0.55, 1.15, sd2 / sr));
+    c = mix(c, max(c, disc), sunM);
+    // soft clouds, lit on the side that faces the sun (or moon)
+    // (only above the skyline: the land is drawn over the rest)
+    if (p.y < uHy) {
+        vec2 cp = vec2(p.x * 1.9 - uTime * 0.018, p.y * 4.6);
+        vec2 warp = vec2(fbm(cp * 1.7), fbm(cp * 1.7 + 9.2));
+        float dens = fbm(cp + warp * 0.9);
+        vec2 toLight = normalize((uMoonK > 0.5 ? uMoonPos : uSunPos) - p + 0.001);
+        float dens2 = fbm(cp + warp * 0.9 + toLight * vec2(0.22, 0.45));
+        float cover = smoothstep(0.5, 0.74, dens) * (1.0 - smoothstep(0.62, 0.92, t));
+        float lit = clamp((dens - dens2) * 3.5 + 0.55, 0.0, 1.0);
+        vec3 cShade = mix(mix(uTop, uHor, 0.55) * 0.93, vec3(0.78, 0.52, 0.6), uGold * 0.45);
+        vec3 cLight = mix(mix(vec3(1.0), uGlow, 0.55 * uGold), uHor * 1.25, uNight);
+        c = mix(c, mix(cShade, cLight, lit), cover * (0.92 - 0.3 * uNight) * (1.0 - 0.7 * max(sunM, moonM)));
+    }
     c = mix(c, mix(uHor, uGlow, 0.5), step(uHy, p.y));
     c += (h21(gl_FragCoord.xy) - 0.5) / 255.0;
     gl_FragColor = vec4(c, 1.0);
@@ -973,7 +988,7 @@ export default function MeadowBlush(props: MeadowBlushProps) {
     const day: DayCycle = { ...DEFAULT_DAY, ...props.day }
     const hostRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
-    const live = { flowers, grass, horizon, seed, voxelSize, depthBlur, haze, hover, wind, speed, cloudDirection, cloudSpeed, sky, day }
+    const live = { flowers, grass, horizon, seed, voxelSize, depthBlur, haze, hover, wind, speed, cloudDirection, cloudSpeed, sky, day, timeRef: props.timeRef }
     const propsRef = useRef(live)
     propsRef.current = live
 
@@ -1199,7 +1214,7 @@ export default function MeadowBlush(props: MeadowBlushProps) {
         const resize = () => {
             W = host.clientWidth
             H = host.clientHeight
-            dpr = Math.min(2, window.devicePixelRatio || 1)
+            dpr = Math.min(1.25, window.devicePixelRatio || 1)
             if (W < 2 || H < 2) return
             renderer.setPixelRatio(dpr)
             renderer.setSize(W, H, false)
@@ -1265,7 +1280,7 @@ export default function MeadowBlush(props: MeadowBlushProps) {
                 new THREE.Mesh(instanced(box, FACES_GROUNDED, b.near), voxelMat),
             ]
             for (const m of meshes) m.frustumCulled = false
-            mainScene.add(meshes[0], meshes[2])
+            mainScene.add(meshes[0])
             softScene.add(meshes[1])
             nearScene.add(meshes[3])
             groundMat.uniforms.uTile.value = b.tile
@@ -1346,6 +1361,7 @@ export default function MeadowBlush(props: MeadowBlushProps) {
             }
             if (!dp.cycle) hour = clamp(dp.time, 0, 24)
             else if (!reduce) hour = (hour + (dt * 24) / clamp(dp.length, 5, 3600)) % 24
+            if (p.timeRef) hour = ((p.timeRef.current % 24) + 24) % 24
             const D = dayAt(hour)
 
             // ── sun and moon ──
@@ -1356,6 +1372,11 @@ export default function MeadowBlush(props: MeadowBlushProps) {
             const reach = aspect / 2 - 0.03
             const sun = [aspect / 2 + Math.cos(D.th) * reach, baseY - Math.sin(D.th) * arc]
             const moon = [aspect / 2 - Math.cos(D.th) * reach, baseY + Math.sin(D.th) * arc]
+            // On a tall screen the moon would sit on the headline: keep it lower, to the side.
+            if (aspect < 0.8) {
+                moon[0] += aspect * 0.13
+                moon[1] += 0.25
+            }
             const sunUp = smooth(-0.12, 0.02, D.e)
             // The moon only shows once the sun is well down, so the still has none.
             const moonUp = smooth(0.06, 0.22, -D.e)

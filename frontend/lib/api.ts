@@ -26,6 +26,11 @@ export const LANGUAGES = [
   ["pa-IN", "ਪੰਜਾਬੀ (Punjabi)"],
 ] as const;
 
+// The last answer to each read, so a screen opened again can show it at once while it is fetched afresh.
+const seen = new Map<string, unknown>();
+export const peek = <T>(path: string) => seen.get(path) as T | undefined;
+if (typeof window !== "undefined") supabase.auth.onAuthStateChange((event) => event === "SIGNED_OUT" && seen.clear());
+
 export async function api<T = any>(path: string, method = "GET", body?: unknown): Promise<T> {
   const { data } = await supabase.auth.getSession();
   let res: Response;
@@ -45,6 +50,7 @@ export async function api<T = any>(path: string, method = "GET", body?: unknown)
   if (res.status === 204) return undefined as T;
   const json = await res.json().catch(() => null);
   if (!res.ok) throw new Error(json?.error?.message ?? `Request failed (${res.status})`);
+  if (method === "GET") seen.set(path, json.data);
   return json.data as T;
 }
 

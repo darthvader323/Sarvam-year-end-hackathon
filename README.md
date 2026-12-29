@@ -18,6 +18,11 @@ Preserve a family member's stories, then ask about them in another language and 
 5. **Family**: in Settings an owner invites relatives by email as viewer, editor or owner; they accept or
    decline after signing in with that address. Set the `SMTP_*` values to email invitations. Keep "Confirm email" on in Supabase Auth.
    Existing databases also need `backend/migrations/003_family_sharing.sql`.
+6. **Documents**: from the Studio, add a photo or PDF of a letter, diary, certificate or note. Sarvam
+   Document AI reads it; you say who wrote it and correct the text; its memories then wait for approval
+   like any other. Only their own recordings shape their voice and manner of speaking, and writing by
+   someone else is never quoted as their words. Identity and account numbers are hidden in the text.
+   Needs `backend/migrations/004_documents.sql`.
 
 Each memory in the Archive can also be narrated, with Bulbul v4 Pro or a
 consented cloned voice.
@@ -92,8 +97,8 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs` when the 
 
 ### Prerequisites
 
-1. Run `backend/migrations/001_initial_schema.sql`, then `002_vector_search.sql`
-   and `003_family_sharing.sql`, in the Supabase SQL editor.
+1. Run `backend/migrations/001_initial_schema.sql`, then `002_vector_search.sql`,
+   `003_family_sharing.sql` and `004_documents.sql`, in the Supabase SQL editor.
 2. Copy `backend/.env.example` to `backend/.env`; fill in the Supabase and Sarvam
    values and set `STORAGE_BACKEND=supabase`.
 3. Copy `frontend/.env.example` to `frontend/.env.local`; fill in the Supabase URL
@@ -153,6 +158,7 @@ cd backend
 
 - Background jobs and rate limiting assume a single server process.
 - The spoken companion waits for a pause before answering; you cannot talk over it (tap the face to skip).
+- A document can be up to 15 MB and 20 pages. Number hiding is pattern-based, so check the text.
 - Spoken questions are sent to Sarvam for transcription and are not archived.
 - Bulbul v4 Pro requires preview access on the Sarvam account.
 

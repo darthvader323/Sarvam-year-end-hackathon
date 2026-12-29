@@ -7,7 +7,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { HandsBackdrop } from "@/components/hands-hero";
 import { LifeGraph } from "@/components/life-graph";
-import { Memories } from "@/components/memories";
+import { Memories, memoryPaths } from "@/components/memories";
 import { Record } from "@/components/record";
 import { Settings } from "@/components/settings";
 import { Talk } from "@/components/talk";
@@ -32,6 +32,8 @@ function Person() {
   }, [id]);
   // Also on each tab change: saving a story can grant a permission the other tabs show.
   useEffect(reload, [reload, tab]);
+  // Fetch the Archive and Life Graph ahead of time, so they are ready when first opened.
+  useEffect(() => { memoryPaths(id).forEach((path) => api(path).catch(() => {})); }, [id]);
   useEffect(() => {
     const wanted = new URLSearchParams(location.search).get("tab");
     if (wanted && wanted in TABS) setTab(wanted as Tab);

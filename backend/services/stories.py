@@ -6,6 +6,7 @@ from typing import Any
 
 from models.enums import VerificationStatus
 from repositories.base import DataRepository
+from services.documents import heading, is_document
 
 _reads = ThreadPoolExecutor(max_workers=8, thread_name_prefix="stories")
 
@@ -37,11 +38,14 @@ def approved_stories(
     transcripts = _reads.map(repo.get_transcript, [items[0]["source_transcript_id"] for items in chosen])
     stories: list[dict[str, Any]] = []
     for items, transcript in zip(chosen, transcripts):
-        text = str((transcript or {}).get("verbatim_transcript") or "").strip()[:max_chars]
+        source = repo.get_recording(items[0]["source_recording_id"])
+        # One long document must not crowd out what they said aloud.
+        limit = min(max_chars, 3000) if is_document(source) else max_chars
+        text = str((transcript or {}).get("verbatim_transcript") or "").strip()[:limit]
         if not text:
             continue
         max_chars -= len(text)
-        stories.append({"text": text, "memories": items})
+        stories.append({"text": text, "memories": items, "heading": heading(source) if is_document(source) else ""})
         if max_chars <= 0:
             break
     return stories
@@ -49,5 +53,8 @@ def approved_stories(
 
 def stories_block(stories: list[dict[str, Any]]) -> str:
     return "\n\n".join(
-        " ".join(f"[memory_id={m['memory_id']}]" for m in s["memories"]) + f"\n{s['text']}" for s in stories
+        " ".join(f"[memory_id={m['memory_id']}]" for m in s["memories"])
+        + (f"\n{s['heading']}" if s.get("heading") else "")
+        + f"\n{s['text']}"
+        for s in stories
     )

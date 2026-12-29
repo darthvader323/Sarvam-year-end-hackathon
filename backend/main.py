@@ -14,6 +14,7 @@ from core.security import SupabaseJWTVerifier
 from routes import (
     chat,
     consent,
+    documents,
     interviews,
     invites,
     members,
@@ -84,6 +85,7 @@ def create_app(
     v1.include_router(profiles.router)
     v1.include_router(consent.router)
     v1.include_router(recordings.router)
+    v1.include_router(documents.router)
     v1.include_router(interviews.router)
     v1.include_router(members.router)
     v1.include_router(invites.router)

@@ -17,6 +17,7 @@ from services.embeddings import EmbeddingService
 from services.bulbul_pro import BulbulProService
 from services.chat import GroundedChatService
 from services.deletion import DeletionService
+from services.document_ai import DocumentAIService
 from services.interview import InterviewService
 from services.mayura import MayuraService
 from services.memory_extraction import MemoryExtractionService
@@ -53,6 +54,7 @@ def build_container(
     repo: DataRepository | None = None,
     storage: StorageService | None = None,
     saaras: SaarasService | None = None,
+    document_ai: DocumentAIService | None = None,
     llm: SarvamLLMService | None = None,
     mayura: MayuraService | None = None,
     voice_cloning: VoiceCloningService | None = None,
@@ -97,6 +99,7 @@ def build_container(
         repo=repo,
         storage=storage,
         saaras=saaras_svc,
+        document_ai=document_ai or DocumentAIService(settings),
         llm=llm_svc,
         extraction=extraction_svc,
         voice_cloning=vc_svc,
