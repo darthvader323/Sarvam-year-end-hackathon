@@ -4,7 +4,7 @@
 
 ### Keep your family's stories in their own voice, and ask about them years from now.
 
-[**Open the app →**](https://sarvam-year-end-hackathon.amplify.app/) &nbsp;·&nbsp; [**Watch the story film**](docs/demo/the-last-human-film.mp4) &nbsp;·&nbsp; [**Team demo on YouTube**](https://youtu.be/uFlhHFDRVKI?si=twGb-lhZiFRs1OmZ)
+[**Open the app →**](https://sarvam-year-end-hackathon.amplify.app/) &nbsp;·&nbsp; [**Watch the story film**](https://cdn.jsdelivr.net/gh/darthvader323/Sarvam-year-end-hackathon@27203a721d82a38d1bf45cef774459045b635009/docs/demo/the-last-human-film.mp4) &nbsp;·&nbsp; [**Team demo on YouTube**](https://youtu.be/uFlhHFDRVKI?si=twGb-lhZiFRs1OmZ)
 
 Built on **Sarvam AI** · 10 Indian languages · Consent before every recording
 
@@ -32,7 +32,7 @@ Years later, a child will ask the same thing.
 
 <div align="center">
 
-[![Watch the 3-minute story film](docs/film-thumbnail.jpg)](docs/demo/the-last-human-film.mp4)
+[![Watch the 3-minute story film](docs/film-thumbnail.jpg)](https://cdn.jsdelivr.net/gh/darthvader323/Sarvam-year-end-hackathon@27203a721d82a38d1bf45cef774459045b635009/docs/demo/the-last-human-film.mp4)
 
 <sub>A dramatised story with sample data. Every voice is synthetic. The product screens are the real app.</sub>
 
