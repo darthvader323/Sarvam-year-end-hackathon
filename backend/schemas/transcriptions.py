@@ -12,11 +12,3 @@ class TranscribeRequest(BaseModel):
 
 class TranscriptCorrectionRequest(BaseModel):
     text: str = Field(min_length=1, max_length=100_000)
-
-
-class TranscriptSegment(BaseModel):
-    segment_id: str
-    start_seconds: float | None = None
-    end_seconds: float | None = None
-    text: str
-    speaker_id: str | None = None

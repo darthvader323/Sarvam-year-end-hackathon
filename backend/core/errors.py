@@ -66,11 +66,6 @@ class UnsupportedMediaTypeError(AppError):
         super().__init__(code="UNSUPPORTED_MEDIA_TYPE", message=message, status_code=415)
 
 
-class RateLimitError(AppError):
-    def __init__(self, message: str = "Rate limit exceeded. Please try again shortly.") -> None:
-        super().__init__(code="RATE_LIMIT_EXCEEDED", message=message, status_code=429)
-
-
 class UpstreamProviderError(AppError):
     def __init__(
         self,
