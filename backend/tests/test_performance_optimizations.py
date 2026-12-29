@@ -155,14 +155,53 @@ def test_voices_list_checks_consent_once_caches_and_invalidates_on_revoke(test_e
 
 
 def test_rate_limiter_trusted_proxy_and_spoofed_bearer_protection():
+    # Chain model: [spoofed_by_client, real_client_ip, apigw_egress_ip]
+    # Direct TCP peer (request.client.host) is the ALB private IP (10.0.0.2).
     scope = {
         "type": "http",
         "method": "GET",
         "path": "/api/v1/profiles",
-        "headers": [(b"x-forwarded-for", b"1.2.3.4, 203.0.113.5, 10.0.0.1")],
+        "headers": [(b"x-forwarded-for", b"9.9.9.9, 203.0.113.5, 10.0.0.1")],
         "client": ("10.0.0.2", 12345),
     }
     req = Request(scope)
+    # 0 trusted proxies -> ignore XFF completely, use socket peer
     assert RateLimitMiddleware._resolve_client_ip(req, trusted_proxy_hops=0) == "10.0.0.2"
+    # 1 trusted proxy (ALB only) -> rightmost entry appended by ALB
     assert RateLimitMiddleware._resolve_client_ip(req, trusted_proxy_hops=1) == "10.0.0.1"
+    # 2 trusted proxies (API Gateway -> ALB) -> real client IP, ignores spoofed 9.9.9.9
     assert RateLimitMiddleware._resolve_client_ip(req, trusted_proxy_hops=2) == "203.0.113.5"
+    # 3 trusted proxies -> leftmost entry
+    assert RateLimitMiddleware._resolve_client_ip(req, trusted_proxy_hops=3) == "9.9.9.9"
+    # Fewer hops than trusted_proxy_hops -> fall back to socket peer (never trust spoofed value)
+    assert RateLimitMiddleware._resolve_client_ip(req, trusted_proxy_hops=4) == "10.0.0.2"
+
+
+def test_shutdown_drains_executors_before_closing_http_clients(test_env):
+    from main import create_app
+    from fastapi.testclient import TestClient
+
+    order: list[str] = []
+    container = test_env["container"]
+    orig_job_shutdown = container.job_runner.shutdown
+    orig_db_shutdown = container.db_pool.shutdown
+
+    def track_job(wait: bool = True):
+        order.append(f"job_runner:{wait}")
+        return orig_job_shutdown(wait=wait)
+
+    def track_db(wait: bool = True):
+        order.append(f"db_pool:{wait}")
+        return orig_db_shutdown(wait=wait)
+
+    def track_close():
+        order.append("close_pooled_clients")
+
+    app = create_app(test_env["settings"], container=container)
+    with patch.object(container.job_runner, "shutdown", side_effect=track_job), \
+         patch.object(container.db_pool, "shutdown", side_effect=track_db), \
+         patch("main.close_pooled_clients", side_effect=track_close):
+        with TestClient(app):
+            pass
+
+    assert order == ["job_runner:True", "db_pool:True", "close_pooled_clients"]

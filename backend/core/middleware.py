@@ -96,9 +96,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         hops = [part.strip() for part in xff.split(",") if part.strip()]
         if not hops:
             return fallback
-        # Walk from the right across trusted proxies so clients cannot spoof left-most entries.
-        idx = max(0, len(hops) - trusted_proxy_hops)
-        return hops[idx]
+        # Each trusted proxy appends the peer IP it received the request from.
+        # Example (TRUSTED_PROXY_HOPS=2: API Gateway HTTP v2 -> ALB -> ECS):
+        #   X-Forwarded-For: [spoofed_client,] real_client_ip, apigw_egress_ip
+        # Selecting len(hops) - trusted_proxy_hops returns real_client_ip and
+        # ignores any attacker-supplied left-most entries.
+        # If fewer hops than trusted_proxy_hops are present, fall back to the
+        # direct peer IP rather than trusting a potentially spoofed left-most value.
+        if len(hops) < trusted_proxy_hops:
+            return fallback
+        return hops[len(hops) - trusted_proxy_hops]
 
     @staticmethod
     def _verified_user_key(request: Request) -> str | None:
