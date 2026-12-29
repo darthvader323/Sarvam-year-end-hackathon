@@ -138,16 +138,59 @@ export async function narrate(body: Record<string, unknown>): Promise<string> {
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Shrink a chosen picture to a modest JPEG before it is stored. */
-export async function toPortrait(file: File): Promise<Blob> {
-  const image = await createImageBitmap(file);
-  const scale = Math.min(1, 900 / Math.max(image.width, image.height));
+async function drawScaledToJpeg(source: CanvasImageSource, width: number, height: number): Promise<Blob> {
+  if (!width || !height) throw new Error("That photo appears to be empty. Please choose another image.");
+  const scale = Math.min(1, 900 / Math.max(width, height));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(image.width * scale);
-  canvas.height = Math.round(image.height * scale);
-  canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("This browser could not process the photograph.");
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("That picture could not be read."))), "image/jpeg", 0.85),
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("That picture could not be read."))),
+      "image/jpeg",
+      0.85,
+    ),
   );
+}
+
+function loadImageElement(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("IMG_DECODE_FAILED"));
+    };
+    img.src = url;
+  });
+}
+
+export async function toPortrait(file: File): Promise<Blob> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      return await drawScaledToJpeg(bitmap, bitmap.width, bitmap.height);
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    // Some Android Chrome builds fail createImageBitmap on gallery JPEGs that <img> still decodes.
+    try {
+      const img = await loadImageElement(file);
+      return await drawScaledToJpeg(img, img.naturalWidth, img.naturalHeight);
+    } catch {
+      throw new Error(
+        "That photo format couldn't be read in this browser. Please try a standard JPG, PNG, or WebP image.",
+      );
+    }
+  }
 }
 
 // The script each language is written in; Hindi and Marathi share one.
