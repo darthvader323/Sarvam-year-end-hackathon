@@ -77,6 +77,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         "/voices/create",
         "/test",
         "/narration",
+        # Reading a document is charged by the page.
+        "/documents",
+        "/read",
     )
 
     def __init__(self, app, settings: Settings) -> None:

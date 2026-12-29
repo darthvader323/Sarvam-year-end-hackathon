@@ -20,7 +20,7 @@ const at = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).pa
 
 function Evidence({ source }: { source: Source }) {
   const [memory, setMemory] = useState<{ title: string } | null>(null);
-  const [recording, setRecording] = useState<{ title: string | null; created_at: string } | null>(null);
+  const [recording, setRecording] = useState<{ title: string | null; recording_type: string; created_at: string } | null>(null);
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
 
@@ -34,12 +34,12 @@ function Evidence({ source }: { source: Source }) {
       <p className="text-gold">{memory?.title ?? "Memory"}</p>
       <blockquote className="mt-2 border-l-2 border-gold/50 pl-3 font-serif text-lg leading-snug">{source.excerpt}</blockquote>
       <p className="mt-2 text-xs text-sepia">
-        {recording ? `Recording: ${recording.title ?? "Story"} · ${new Date(recording.created_at).toLocaleDateString()}` : "Recording"}
+        {recording?.recording_type === "document" ? `Document: ${recording.title ?? "Untitled"}` : recording ? `Recording: ${recording.title ?? "Story"} · ${new Date(recording.created_at).toLocaleDateString()}` : "Recording"}
         {source.start_seconds != null && ` · from ${at(source.start_seconds)}`}
       </p>
       {url ? (
         <div className="mt-3"><WavePlayer src={url} start={source.start_seconds} autoPlay ai={false} /></div>
-      ) : source.recording_id && (
+      ) : source.recording_id && recording && recording.recording_type !== "document" && (
         <button className="btn-ghost mt-3" onClick={() => api(`/recordings/${source.recording_id}/audio-url`).then((r) => setUrl(r.audio_url)).catch((e) => setError(message(e)))}>
           Hear the original recording
         </button>

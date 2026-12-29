@@ -19,6 +19,7 @@ from services.embeddings import EmbeddingService
 from services.bulbul_pro import BulbulProService
 from services.chat import GroundedChatService
 from services.deletion import DeletionService
+from services.document_ai import DocumentAIService
 from services.interview import InterviewService
 from services.mayura import MayuraService
 from services.memory_extraction import MemoryExtractionService
@@ -59,6 +60,7 @@ def build_container(
     repo: DataRepository | None = None,
     storage: StorageService | None = None,
     saaras: SaarasService | None = None,
+    document_ai: DocumentAIService | None = None,
     llm: SarvamLLMService | None = None,
     mayura: MayuraService | None = None,
     voice_cloning: VoiceCloningService | None = None,
@@ -98,17 +100,20 @@ def build_container(
     runner = JobRunner(repo, settings)
     if inline_jobs is not None:
         runner.set_inline_mode(inline_jobs)
+    cache = TTLCache()
     register_job_handlers(
         runner=runner,
         repo=repo,
         storage=storage,
         saaras=saaras_svc,
+        document_ai=document_ai or DocumentAIService(settings),
         llm=llm_svc,
         extraction=extraction_svc,
         voice_cloning=vc_svc,
         bulbul=bulbul_svc,
         deletion=deletion_svc,
         settings=settings,
+        cache=cache,
     )
 
     return AppContainer(
@@ -126,7 +131,7 @@ def build_container(
         chat=chat_svc,
         deletion=deletion_svc,
         job_runner=runner,
-        cache=TTLCache(),
+        cache=cache,
         db_pool=ThreadPoolExecutor(max_workers=16, thread_name_prefix="db-io"),
     )
 

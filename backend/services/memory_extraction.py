@@ -14,9 +14,11 @@ from prompts.memory_extraction import (
     MEMORY_EXTRACTION_PROMPT_VERSION,
     MEMORY_EXTRACTION_SYSTEM_PROMPT,
     build_extraction_user_prompt,
+    document_rules,
 )
 from repositories.base import DataRepository
 from schemas.memories import ExtractedMemoriesPayload
+from services.documents import author_of, is_document
 from services.sarvam_llm import SarvamLLMService
 
 logger = get_logger(__name__)
@@ -195,6 +197,24 @@ def build_chunks_for_memory(memory: dict[str, Any]) -> list[dict[str, Any]]:
     return chunks
 
 
+def split_text(text: str, size: int = 3500) -> list[str]:
+    """Parts of at most ``size`` characters, broken between lines where possible."""
+    parts: list[str] = []
+    while len(text) > size:
+        cut = max(text.rfind("\n", 0, size), text.rfind("। ", 0, size) + 1, text.rfind(". ", 0, size) + 1)
+        cut = cut if cut > size // 2 else size
+        parts.append(text[:cut].strip())
+        text = text[cut:]
+    return [*parts, text.strip()]
+
+
+def unused_sentences(text: str, items: list[Any]) -> str:
+    """Sentences that no memory gives as its evidence. Very short lines are greetings and sign-offs."""
+    used = _normalize_text(" ".join(str(ev.excerpt or "") for item in items for ev in item.source_evidence))
+    sentences = [_normalize_text(s) for s in re.split(r"(?<=[।.!?])\s+|\n+", text)]
+    return "\n".join(s for s in sentences if len(s) > 15 and s.rstrip("।.!?") not in used)
+
+
 def reindex_memory_chunks(repo: DataRepository, memory: dict[str, Any]) -> None:
     """Replace searchable chunks for a memory after edits (e.g., title/summary update)."""
     repo.delete_chunks_for_memory(memory["memory_id"])
@@ -230,31 +250,45 @@ class MemoryExtractionService:
         if existing:
             return existing
 
-        user_prompt = build_extraction_user_prompt(
-            transcript_id=transcript_id,
-            transcript_text=verbatim,
-            language=language,
-            category_hint=recording.get("category"),
-            person_name=(self.repo.get_profile(profile_id) or {}).get("display_name") or "",
-        )
-        raw_json, llm_meta = self.llm.complete_json(
-            system_prompt=MEMORY_EXTRACTION_SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            temperature=0.1,
-            max_tokens=2000,
-        )
-
-        try:
-            validated = ExtractedMemoriesPayload.model_validate(raw_json)
-        except ValidationError as exc:
-            logger.warning(
-                "Memory extraction JSON failed schema validation",
-                extra={"structured": {"error_count": len(exc.errors())}},
+        person = (self.repo.get_profile(profile_id) or {}).get("display_name") or ""
+        written = is_document(recording)
+        system_prompt = MEMORY_EXTRACTION_SYSTEM_PROMPT + (document_rules(author_of(recording)) if written else "")
+        items: list[Any] = []
+        def ask(part: str) -> list[Any]:
+            nonlocal llm_meta
+            raw_json, llm_meta = self.llm.complete_json(
+                system_prompt=system_prompt,
+                user_prompt=build_extraction_user_prompt(
+                    transcript_id=transcript_id,
+                    transcript_text=part,
+                    language=language,
+                    category_hint=recording.get("category"),
+                    person_name=person,
+                ),
+                temperature=0.1,
+                max_tokens=2000,
             )
-            raise UpstreamProviderError(
-                code="EXTRACTION_VALIDATION_FAILED",
-                message="Extracted memory data failed schema validation.",
-            ) from exc
+            try:
+                return list(ExtractedMemoriesPayload.model_validate(raw_json).memories)
+            except ValidationError as exc:
+                logger.warning(
+                    "Memory extraction JSON failed schema validation",
+                    extra={"structured": {"error_count": len(exc.errors())}},
+                )
+                raise UpstreamProviderError(
+                    code="EXTRACTION_VALIDATION_FAILED",
+                    message="Extracted memory data failed schema validation.",
+                ) from exc
+
+        llm_meta: Any = None
+        # A document can be many pages; one reply could not hold all of its memories.
+        for part in (split_text(verbatim) if written else [verbatim]):
+            found = ask(part)
+            items.extend(found)
+            # Written pages are dense and later lines get passed over, so ask once more about those alone.
+            missed = unused_sentences(part, found) if written and found else ""
+            if missed:
+                items.extend(ask(missed))
 
         now_iso = datetime.now(timezone.utc).isoformat()
         run_id = str(uuid.uuid4())
@@ -262,7 +296,7 @@ class MemoryExtractionService:
         created_memories: list[dict[str, Any]] = []
 
         try:
-            for item in validated.memories:
+            for item in items:
                 verified_quotes, dropped_quotes = verify_quotes(
                     list(item.quotes),
                     verbatim,

@@ -41,7 +41,18 @@ export type MemorySummary = {
 
 export type Entity = { entity_id: string; name: string };
 
+export type DocumentItem = {
+  document_id: string;
+  title: string;
+  author: "them" | "about" | "record";
+  status: string;
+  partial: boolean;
+  hidden_numbers: number;
+  memory_count: number;
+};
+
 export type MemoryDetail = MemorySummary & {
+  source_document?: { recording_id: string; title: string; author: DocumentItem["author"] } | null;
   original_text: string | null;
   people: Entity[];
   places: Entity[];

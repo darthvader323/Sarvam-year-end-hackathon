@@ -22,6 +22,7 @@ class RecordingType(str, Enum):
     INTERVIEW = "interview"
     STORY = "story"
     VOICE_SAMPLE = "voice_sample"
+    DOCUMENT = "document"
 
 
 class RecordingStatus(str, Enum):
@@ -111,6 +112,7 @@ class JobType(str, Enum):
     NARRATION = "narration"
     PROFILE_DELETION = "profile_deletion"
     RECORDING_DELETION = "recording_deletion"
+    DOCUMENT_READING = "document_reading"
 
 
 class JobStatus(str, Enum):

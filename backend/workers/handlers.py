@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from core.cache import TTLCache, profile_stats_key, timeline_prefix
 from core.config import Settings
 from core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from models.enums import (
@@ -18,6 +19,9 @@ from prompts.transcript_clean import TRANSCRIPT_CLEAN_SYSTEM_PROMPT
 from repositories.base import DataRepository
 from services.bulbul_pro import BulbulProService
 from services.deletion import DeletionService
+from services.document_ai import DocumentAIService
+from services.documents import MAX_TEXT, is_document
+from services.redaction import hide_numbers
 from services.memory_extraction import MemoryExtractionService
 from services.saaras import SaarasService
 from services.sarvam_llm import SarvamLLMService
@@ -32,13 +36,20 @@ def register_job_handlers(
     repo: DataRepository,
     storage: StorageService,
     saaras: SaarasService,
+    document_ai: DocumentAIService,
     llm: SarvamLLMService,
     extraction: MemoryExtractionService,
     voice_cloning: VoiceCloningService,
     bulbul: BulbulProService,
     deletion: DeletionService,
     settings: Settings,
+    cache: TTLCache,
 ) -> None:
+    def story_changed(profile_id: str) -> None:
+        """Memories were added or removed: the cached Life Graph and counts are out of date."""
+        cache.delete(profile_stats_key(profile_id))
+        cache.invalidate_prefix(timeline_prefix(profile_id))
+
     def handle_transcription(payload: dict[str, Any]) -> dict[str, Any]:
         recording_id = payload["recording_id"]
         recording = repo.get_recording(recording_id)
@@ -108,6 +119,51 @@ def register_job_handlers(
             repo.update_recording(recording_id, {"status": RecordingStatus.FAILED.value})
             raise
 
+    def handle_document_reading(payload: dict[str, Any]) -> dict[str, Any]:
+        recording_id = payload["recording_id"]
+        source = repo.get_recording(recording_id)
+        if not source or not is_document(source):
+            raise NotFoundError("DOCUMENT_NOT_FOUND", "Document could not be found.")
+        if not repo.has_active_consent(source["profile_id"], ConsentType.STORY_STORAGE.value):
+            raise ForbiddenError("Story storage consent has been revoked.", code="STORY_CONSENT_REQUIRED")
+
+        repo.update_recording(recording_id, {"status": RecordingStatus.TRANSCRIBING.value})
+        try:
+            meta = source.get("document_meta") or {}
+            extension = source["storage_path"].rsplit(".", 1)[-1]
+            result = document_ai.read(
+                storage.download_bytes(settings.supabase_storage_bucket_recordings, source["storage_path"]),
+                filename=f"document.{extension}",
+                mime_type=source["mime_type"],
+                language=source.get("language_hint") or "hi-IN",
+                content_type=meta.get("writing") or "mixed",
+                request_key=f"doc-{recording_id}-{payload.get('attempt', 1)}",
+            )
+            text, hidden = hide_numbers(result.text.strip())
+            if not text:
+                raise BadRequestError("DOCUMENT_HAS_NO_TEXT", "No writing was found in this file.")
+            transcript = repo.create_transcript(
+                {
+                    "recording_id": recording_id,
+                    "profile_id": source["profile_id"],
+                    "language": source.get("language_hint") or "hi-IN",
+                    "mode": "document",
+                    "verbatim_transcript": text[:MAX_TEXT],
+                    "cleaned_transcript": None,
+                    "segments": [],
+                    "provider_metadata": {"provider": "sarvam", "service": "document-ai"},
+                    "status": "completed",
+                }
+            )
+            repo.update_recording(recording_id, {
+                "status": RecordingStatus.TRANSCRIBED.value,
+                "document_meta": {**meta, "pages": result.pages, "partial": result.partial or len(text) > MAX_TEXT, "hidden_numbers": hidden},
+            })
+            return {"recording_id": recording_id, "transcript_id": transcript["transcript_id"]}
+        except Exception:
+            repo.update_recording(recording_id, {"status": RecordingStatus.FAILED.value})
+            raise
+
     def handle_memory_extraction(payload: dict[str, Any]) -> dict[str, Any]:
         recording_id = payload["recording_id"]
         transcript_id = payload.get("transcript_id")
@@ -136,6 +192,7 @@ def register_job_handlers(
                 extraction_version=payload.get("extraction_version", "v1"),
             )
             repo.update_recording(recording_id, {"status": RecordingStatus.PROCESSED.value})
+            story_changed(recording["profile_id"])
             return {
                 "recording_id": recording_id,
                 "transcript_id": transcript["transcript_id"],
@@ -481,11 +538,13 @@ def register_job_handlers(
         )
 
     def handle_recording_deletion(payload: dict[str, Any]) -> dict[str, Any]:
-        return deletion.delete_recording_cascade(
+        result = deletion.delete_recording_cascade(
             recording_id=payload["recording_id"],
             profile_id=payload["profile_id"],
             actor_user_id=payload["actor_user_id"],
         )
+        story_changed(payload["profile_id"])
+        return result
 
     def reconcile_cancelled_job(job: dict[str, Any]) -> None:
         jtype = job.get("job_type")
@@ -555,6 +614,7 @@ def register_job_handlers(
     runner.set_cancel_reconciler(reconcile_cancelled_job)
     runner.register(JobType.TRANSCRIPTION, handle_transcription)
     runner.register(JobType.MEMORY_EXTRACTION, handle_memory_extraction)
+    runner.register(JobType.DOCUMENT_READING, handle_document_reading)
     runner.register(JobType.VOICE_CLONING, handle_voice_cloning)
     runner.register(JobType.VOICE_TEST, handle_voice_test)
     runner.register(JobType.NARRATION, handle_narration)

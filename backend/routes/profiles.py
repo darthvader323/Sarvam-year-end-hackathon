@@ -225,7 +225,7 @@ def upload_photo(
     if not container.repo.has_active_consent(profile_id, ConsentType.STORY_STORAGE.value):
         raise ForbiddenError("Permission to store their stories is required.", code="STORY_CONSENT_REQUIRED")
     if len(photo) > _MAX_PHOTO_BYTES:
-        raise PayloadTooLargeError("PHOTO_TOO_LARGE", "Please choose a smaller photograph.")
+        raise PayloadTooLargeError("Please choose a smaller photograph.")
     if photo[:3] != b"\xff\xd8\xff":
         raise BadRequestError("INVALID_PHOTO", "The photograph must be a JPEG image.")
     bucket = container.settings.supabase_storage_bucket_recordings

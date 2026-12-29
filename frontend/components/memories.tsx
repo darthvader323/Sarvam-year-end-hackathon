@@ -1,10 +1,11 @@
 "use client";
 
-import { Search } from "lucide-react";
+import { FileText, Search } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
-import { api, message } from "@/lib/api";
+import { api, message, peek } from "@/lib/api";
 import type { LifeEvent, MemoryDetail, MemorySummary, Profile } from "@/lib/types";
+import { openOriginal, WRITTEN } from "./documents";
 import { Busy, ConfirmDialog, ErrorNote, Modal, PageHead, Portrait, Skeleton } from "./ui";
 import { WavePlayer } from "./wave-player";
 
@@ -72,7 +73,14 @@ function Detail({ summary: item, role, onChange }: { summary: MemorySummary; rol
         </dl>
       )}
 
-      {memory.original_text && (
+      {memory.original_text && memory.source_document && (
+        <section>
+          <p className="eyebrow">From a document · {WRITTEN[memory.source_document.author]}</p>
+          <blockquote className="mt-2 max-h-72 overflow-y-auto whitespace-pre-line border-l-2 border-gold/50 pl-4 font-serif text-lg leading-relaxed">{memory.original_text}</blockquote>
+          {canEdit && <button className="btn-ghost mt-3" onClick={() => act("Opening…", () => openOriginal(memory.source_document!.recording_id))}><FileText size={15} /> See the original</button>}
+        </section>
+      )}
+      {memory.original_text && !memory.source_document && (
         <section>
           <p className="eyebrow">In their words</p>
           <blockquote className="mt-2 border-l-2 border-gold/50 pl-4 font-serif text-xl italic leading-relaxed">{memory.original_text}</blockquote>
@@ -91,7 +99,7 @@ function Detail({ summary: item, role, onChange }: { summary: MemorySummary; rol
       <ConfirmDialog
         open={confirmDelete}
         title="Delete this memory?"
-        message="This removes the extracted memory from the archive. The original recording is kept."
+        message={`This removes the extracted memory from the archive. The original ${memory.source_document ? "document" : "recording"} is kept.`}
         confirmLabel="Delete memory"
         danger
         busy={busy === "Deleting…"}
@@ -113,9 +121,23 @@ function Detail({ summary: item, role, onChange }: { summary: MemorySummary; rol
 
 type Item = MemorySummary & { year: number | null; period: string | null };
 
+export const memoryPaths = (pid: string) => [`/memories?profile_id=${pid}&limit=100`, `/timeline/${pid}`] as const;
+
+const withYears = (memories: MemorySummary[], timeline: { events: LifeEvent[] }): Item[] =>
+  memories.map((m) => {
+    const event = timeline.events.find((e) => e.memory_id === m.memory_id && (e.start_year || e.time_period));
+    return { ...m, year: event?.start_year ?? null, period: event?.time_period ?? null };
+  });
+
 export function Memories({ profile }: { profile: Profile }) {
   const pid = profile.profile_id;
-  const [items, setItems] = useState<Item[] | null>(null);
+  // What was shown here last time, if anything, so returning to the tab does not start from blank.
+  const [before] = useState(() => {
+    const [list, times] = memoryPaths(pid);
+    const memories = peek<MemorySummary[]>(list), timeline = peek<{ events: LifeEvent[] }>(times);
+    return memories && timeline ? withYears(memories, timeline) : null;
+  });
+  const [items, setItems] = useState<Item[] | null>(before);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [category, setCategory] = useState("");
@@ -125,14 +147,9 @@ export function Memories({ profile }: { profile: Profile }) {
 
   const load = useCallback(async () => {
     try {
-      const [memories, timeline] = await Promise.all([
-        api<MemorySummary[]>(`/memories?profile_id=${pid}&limit=100`),
-        api<{ events: LifeEvent[] }>(`/timeline/${pid}`),
-      ]);
-      setItems(memories.map((m) => {
-        const event = timeline.events.find((e) => e.memory_id === m.memory_id && (e.start_year || e.time_period));
-        return { ...m, year: event?.start_year ?? null, period: event?.time_period ?? null };
-      }));
+      const [list, times] = memoryPaths(pid);
+      const [memories, timeline] = await Promise.all([api<MemorySummary[]>(list), api<{ events: LifeEvent[] }>(times)]);
+      setItems(withYears(memories, timeline));
     } catch (e) {
       setError(message(e));
     }
@@ -154,10 +171,12 @@ export function Memories({ profile }: { profile: Profile }) {
       <PageHead eyebrow="Memory archive" title="A library of lives." sub="Every story, with the voice and the words it came from." />
 
       <div className="space-y-3">
-        <label className="relative block">
-          <Search size={16} className="absolute left-4 top-3.5 text-sepia" />
-          <input className="field !pl-11" type="search" aria-label="Search memories" placeholder="Search memories…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </label>
+        <div>
+          <label className="relative block">
+            <Search size={16} className="absolute left-4 top-3.5 text-sepia" />
+            <input className="field !pl-11" type="search" aria-label="Search memories" placeholder="Search memories…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </label>
+        </div>
         <div className="grid gap-2 sm:grid-cols-3">
           <select className="field" aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
             <option value="">All categories</option>
@@ -177,9 +196,9 @@ export function Memories({ profile }: { profile: Profile }) {
 
       <ErrorNote text={error} />
       {!shown && !error && <Skeleton />}
-      {shown?.length === 0 && <p className="text-center font-serif text-2xl text-sepia">{items?.length ? "No memory matches that." : "Nothing here yet. Record a story to begin."}</p>}
+      {shown?.length === 0 && <p className="text-center font-serif text-2xl text-sepia">{items?.length ? "No memory matches that." : "Nothing here yet. Record a story or add a document in the Studio to begin."}</p>}
       <motion.div layout className="grid gap-4 sm:grid-cols-2">
-        <AnimatePresence>
+        <AnimatePresence initial={!before}>
           {shown?.map((m, i) => (
             <motion.button layout key={m.memory_id} onClick={() => setOpen(m)} initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ delay: Math.min(i * 0.06, 0.5) }}
               className="group panel cursor-pointer text-left transition-shadow hover:shadow-[0_0_34px_rgb(248_166_142/0.18)] hover:ring-gold/40">
