@@ -50,8 +50,15 @@ function Family() {
     try {
       const profile = await api("/profiles", "POST", { display_name: name.trim(), preferred_language: language, description: relationship.trim() || null });
       await api(`/profiles/${profile.profile_id}/consent`, "POST", { consent_type: "story_storage", granted: true });
-      // The photograph is optional: a failure must not lose the new profile.
-      if (photo) await api(`/profiles/${profile.profile_id}/photo`, "POST", await toPortrait(photo)).catch(() => {});
+      // The photograph is optional: a decode or upload failure must not lose the new profile.
+      if (photo) {
+        try {
+          const portrait = await toPortrait(photo);
+          await api(`/profiles/${profile.profile_id}/photo`, "POST", portrait);
+        } catch {
+          // Profile is already saved; the photo can be added later from Settings.
+        }
+      }
       await shown;
       router.push(`/family/${profile.profile_id}`);
     } catch (err) {
