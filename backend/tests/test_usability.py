@@ -307,3 +307,14 @@ def test_chat_translates_when_llm_mirrors_wrong_script(test_env):
         == "en-IN"
     )
     assert _dominant_script_language("DADA ছোটবেলায় ক্রিকেট এবং ফুটবল খেলতেন।", default="hi-IN") == "bn-IN"
+
+
+def test_companion_reply_never_carries_model_markup():
+    from services.chat import _companion_payload
+
+    good = '{"answer": "All well, child.", "evidence_ids": ["m1"]}'
+    leaked = 'All well, child. ' + good + ' </arg_value> <|start_of_turn|> ' + good
+    assert _companion_payload(leaked) == {"answer": "All well, child.", "evidence_ids": ["m1"]}
+    assert _companion_payload("All well, child. <|start_of_turn|>")["answer"] == "All well, child."
+    assert _companion_payload('{"answer": "All well, ch')["answer"] == "All well, ch"
+    assert _companion_payload("All well, child.")["answer"] == "All well, child."
