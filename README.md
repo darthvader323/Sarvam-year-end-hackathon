@@ -75,14 +75,14 @@ Nothing is used in an answer until someone in the family has approved it.
 
 | | What you get |
 | --- | --- |
-| 🎙️ **Guided interviews** | 10 life chapters, hands-free, with follow-up questions. They can switch language mid-conversation just by asking. |
-| 📝 **Transcripts you control** | Verbatim original preserved; edit, approve, postpone or reject your copy. |
-| 📄 **Letters and documents** | Photos and PDFs read by Sarvam Document AI. Identity and account numbers are hidden by pattern matching before saving. Writing by someone else is never quoted as the person's own words. |
-| 🗂️ **Memory Archive** | Search and filter by category, decade and status; play the original recording or open the source document. |
-| 🌌 **Life Graph** | A **Constellation** of memories, people and places, and a **River of life** across life stages. A year appears only if the source states it. |
-| 🗣️ **Talk with them** | A voice companion built from their recorded memories and way of speaking, in their cloned voice once it is approved (a preset voice until then). |
-| 🔎 **Check the facts** | Typed questions, answered from approved memories with the cited excerpt and one-click audio. It says plainly when they never told you. |
-| 👨‍👩‍👧 **Family sharing** | Invite by email with viewer, editor or owner roles. |
+| **Guided interviews** | 10 life chapters, hands-free, with follow-up questions. They can switch language mid-conversation just by asking. |
+| **Transcripts you control** | Verbatim original preserved; edit, approve, postpone or reject your copy. |
+| **Letters and documents** | Photos and PDFs read by Sarvam Document AI. Identity and account numbers are hidden by pattern matching before saving. Writing by someone else is never quoted as the person's own words. |
+| **Memory Archive** | Search and filter by category, decade and status; play the original recording or open the source document. |
+| **Life Graph** | A **Constellation** of memories, people and places, and a **River of life** across life stages. A year appears only if the source states it. |
+| **Talk with them** | A voice companion built from their recorded memories and way of speaking, in their cloned voice once it is approved (a preset voice until then). |
+| **Check the facts** | Typed questions, answered from approved memories with the cited excerpt and one-click audio. It says plainly when they never told you. |
+| **Family sharing** | Invite by email with viewer, editor or owner roles. |
 
 ## Trust comes first
 
@@ -292,16 +292,6 @@ Interactive OpenAPI docs run at `http://localhost:8000/docs`. Responses use `{ d
 </details>
 
 ---
-
-## Known Limits
-
-- Live spoken Companion waits for a pause before replying (tap the face to skip/interrupt).
-- Documents support up to 15 MB and 20 pages; ID/account-number hiding is pattern-based, so review extracted text before approving.
-- Spoken questions in Talk are sent to Sarvam for transcription and are not archived.
-- `bulbul:v4-pro` is REST-only (≤500 chars/request, preview access required); real-time preset voice chat uses `bulbul:v3` streaming for lower latency.
-- Instant Voice Cloning quality depends heavily on a clean, unclipped source recording.
-- Typed script auto-detection in **Check the facts** defaults Devanagari text without audio to `hi-IN` (shared with Marathi); use the language dropdown to explicitly select `mr-IN`.
-- Cross-region database round trips (ECS Sydney ↔ Supabase Mumbai) remain the primary floor (~250–350 ms per uncached query).
 
 ## Credits
 
