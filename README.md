@@ -1,13 +1,100 @@
-# The Last Human
+<div align="center">
 
-Preserve a family member's stories in their own voice, bring in old letters and documents with Sarvam Document AI, ask about their life in another language, and hear answers grounded in the original source. Built on **Sarvam AI**.
+[![The Last Human: ask them while they can still answer](docs/poster.jpg)](https://sarvam-year-end-hackathon.amplify.app/)
 
-## Live Deployment & Demo
+### Keep your family's stories in their own voice, and ask about them years from now.
 
-- **Demo Video (YouTube):** [Watch the demo](https://youtu.be/uFlhHFDRVKI?si=twGb-lhZiFRs1OmZ)
-- **Web App (Frontend):** https://sarvam-year-end-hackathon.amplify.app *(AWS Amplify Gen 3, auto-deployed from `main`)*
-- **API Base URL (Backend):** https://h3exuc4ve6.execute-api.ap-southeast-2.amazonaws.com *(API Gateway HTTP v2 → ALB → ECS Fargate)*
-- **Health Checks:** [`/health`](https://h3exuc4ve6.execute-api.ap-southeast-2.amazonaws.com/health) · [`/ready`](https://h3exuc4ve6.execute-api.ap-southeast-2.amazonaws.com/ready)
+[**Open the app →**](https://sarvam-year-end-hackathon.amplify.app/) &nbsp;·&nbsp; [**Watch the story film**](docs/demo/the-last-human-film.mp4) &nbsp;·&nbsp; [**Team demo on YouTube**](https://youtu.be/uFlhHFDRVKI?si=twGb-lhZiFRs1OmZ)
+
+Built on **Sarvam AI** · 10 Indian languages · Consent before every recording
+
+</div>
+
+---
+
+## The story
+
+*A dramatised story, to show why this exists.*
+
+Last Sunday, Meera's grandfather forgot the name of a shop.
+
+He was telling her about his first bicycle, the one he bought in 1972 with his first railway salary. He has told that story a hundred times. This time he stopped in the middle: *"वो दुकान… क्या नाम था उसका…"* (that shop… what was it called…).
+
+She had never written it down. She was always going to: after this deadline, after this week, tomorrow.
+
+He is eighty-one. The stories are still there, but they have started to leave: a name, a street, a year. And it is not only the facts that go. It is how he says *beta*, and how he laughs just before the funny part.
+
+So that evening she asked if she could keep them. He said, *"रख लो, बेटा। कहानियाँ रखने के लिए ही होती हैं।"* (Keep them. Stories are meant to be kept.)
+
+The app asked him questions and he simply talked, in Hindi, the way he always has. One night, six hundred kilometres away, she missed him. So she asked him about the bicycle, and heard the answer.
+
+Years later, a child will ask the same thing.
+
+<div align="center">
+
+[![Watch the 3-minute story film](docs/film-thumbnail.jpg)](docs/demo/the-last-human-film.mp4)
+
+<sub>A dramatised story with sample data. Every voice is synthetic. The product screens are the real app.</sub>
+
+</div>
+
+---
+
+## Why it matters
+
+Families lose their history quietly. Photographs survive; the voice explaining them does not. Recording apps give you a folder of audio files that nobody opens again, and typing up an elder's life is a job nobody finishes.
+
+**The Last Human** does the work after the talking. The person just speaks, in their own language. The app writes it down, finds the memories inside it, places them on a timeline, and lets the family ask about them later, with the original recording behind the answer.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["They talk<br/>or you add a letter"] --> B["Sarvam writes<br/>it down"]
+    B --> C["You check<br/>the words"]
+    C --> D["Memories are<br/>found"]
+    D --> E["Family approves<br/>each one"]
+    E --> F["Ask, listen,<br/>explore"]
+```
+
+Nothing is used in an answer until someone in the family has approved it.
+
+## Using it, step by step
+
+1. **Sign up** at [sarvam-year-end-hackathon.amplify.app](https://sarvam-year-end-hackathon.amplify.app/) with your email, and confirm it.
+2. **Add a family member.** Give their name, relationship, language and (optionally) a photograph, and confirm that they agreed to be recorded.
+3. **Open Studio and start the interview.** Put the phone between you. It reads a question aloud, waits for them to finish, and asks a follow-up based on what they said. You can also record one story at a time or upload old audio.
+4. **Check the transcript.** Fix names and places, then approve it, leave it for later, or reject it. The original recording is never altered.
+5. **Add their papers.** Photograph a letter, diary page or certificate with **Documents**. Say whether they wrote it, it is about them, or it is an official record.
+6. **Approve the memories** the app found. Reject anything it got wrong.
+7. **Explore.** Browse the Archive, or walk through their life in the Life Graph.
+8. **Talk.** Ask by voice and hear a reply in their style, or use **Check the facts** to type a question and see exactly which recording the answer came from.
+9. **Invite the family.** Relatives join as viewers, editors or owners, and add the stories only they know.
+
+## Features
+
+| | What you get |
+| --- | --- |
+| 🎙️ **Guided interviews** | 10 life chapters, hands-free, with follow-up questions. They can switch language mid-conversation just by asking. |
+| 📝 **Transcripts you control** | Verbatim original preserved; edit, approve, postpone or reject your copy. |
+| 📄 **Letters and documents** | Photos and PDFs read by Sarvam Document AI. Identity and account numbers are hidden by pattern matching before saving. Writing by someone else is never quoted as the person's own words. |
+| 🗂️ **Memory Archive** | Search and filter by category, decade and status; play the original recording or open the source document. |
+| 🌌 **Life Graph** | A **Constellation** of memories, people and places, and a **River of life** across life stages. A year appears only if the source states it. |
+| 🗣️ **Talk with them** | A voice companion built from their recorded memories and way of speaking, in their cloned voice once it is approved (a preset voice until then). |
+| 🔎 **Check the facts** | Typed questions, answered from approved memories with the cited excerpt and one-click audio. It says plainly when they never told you. |
+| 👨‍👩‍👧 **Family sharing** | Invite by email with viewer, editor or owner roles. |
+
+## Trust comes first
+
+A copy of someone's voice is a serious thing, so the app is built around their permission and the truth of what they said.
+
+- **Consent first.** Story storage and voice cloning are separate permissions, and both can be revoked.
+- **The family decides what is true.** Only approved memories reach an answer.
+- **Sources stay attached.** Check the facts shows the words each answer came from.
+- **It does not pretend.** Ask whether it is really them and it tells you it is an AI.
+- **Private by default.** Recordings live in private storage and play through signed links; API keys stay on the server.
+
+---
 
 ## Screenshots
 
@@ -36,30 +123,6 @@ Preserve a family member's stories in their own voice, bring in old letters and 
 
 ---
 
-## What It Does
-
-The landing page opens with a **scrolling golden-hour voxel meadow** (`story-letter.tsx`, `story-particles.tsx`, `still-sunset-meadow.tsx`) leading into each family member's private workspace with **5 tabs** (Archive and Life Graph display cached results immediately when reopened):
-
-1. **Studio** — Guided oral-history recording across **10 categories** (*Childhood, Family, Education, Friendships, Career, Relationships, Traditions, Life Milestones, Life Lessons, Hopes & Aspirations*), plus **Documents**:
-   - Upload existing audio or record manually, then edit and approve the transcript (the original verbatim transcript is always preserved).
-   - Run a **hands-free AI interview** that reads questions aloud, listens with silence detection, saves each answer, extracts memories in the background, and asks personalized follow-ups.
-   - Starts in the person's `preferred_language` and supports **mid-interview spoken language switching** on explicit request (persisted on the interview, with an active language chip in the live UI).
-   - **Documents:** Click **Documents** in Studio to upload a photo or PDF of a letter, diary, certificate, or note (up to 15 MB / 20 pages). **Sarvam Document AI** reads it; you label authorship (*Written by them*, *Written about them*, or *Official record*) and review/edit the extracted text. Pattern-based redaction hides identity and account numbers before saving. Memories then wait for approval like any recording. **Only their own recordings** shape voice cloning and speaking style — writing by someone else is never quoted as their words.
-2. **Archive** — Search and filter extracted memories by category, decade, and verification status. Edit title/summary, listen to the original recording (or open the source document), narrate with Bulbul v4 Pro or a consented cloned voice, and approve, reject, or delete memories with centered `ConfirmDialog` popups.
-3. **Life Graph** — Interactive **Constellation** and **River of life** views linking memories, people, and places across 6 life stages. Years are shown only when explicitly stated in the source.
-4. **Talk** — Two conversation modes:
-   - **Talk with \<name\>** *(voice-only)*: First-person AI portrayal built from recorded memories and speaking style, streamed in the person's approved cloned voice (or preset voice until approved) in the language the user speaks.
-   - **Check the facts** *(typed)*: Evidence-grounded Q&A (`grounded-chat-v3`) with exact cited excerpts and one-click original audio playback. Users can pick any of the 10 output languages or leave it on **Answer in my language** (auto-detected). A dominant-script Mayura fallback ensures replies stay in the requested language even when the question or memories are in another script.
-5. **Settings** — Manage profile details, portrait (with `<img>` decode fallback for mobile gallery JPEGs, isolated optional-photo errors, and proper oversized-image handling), `story_storage` / `voice_cloning` consent, cloned voice creation/testing/approval/deletion, and **family sharing** (owners invite relatives by email as `viewer`, `editor`, or `owner`; optional `SMTP_*` variables send invitation emails).
-
-### Supported Languages (10)
-
-Consistent support across interviews, mid-session switching, documents, voice-clone test phrases, typed script detection, small-talk replies, and insufficient-evidence fallbacks:
-
-`hi-IN` (Hindi) · `en-IN` (English) · `bn-IN` (Bengali) · `ta-IN` (Tamil) · `te-IN` (Telugu) · `mr-IN` (Marathi) · `gu-IN` (Gujarati) · `kn-IN` (Kannada) · `ml-IN` (Malayalam) · `pa-IN` (Punjabi)
-
----
-
 ## Sarvam AI Integrations
 
 All Sarvam API calls run exclusively on the backend (`httpx`), never in the browser:
@@ -75,80 +138,20 @@ All Sarvam API calls run exclusively on the backend (`httpx`), never in the brow
 | `BulbulProService.stream()` | `bulbul:v3` (`shubh`) | `/text-to-speech/stream` | Low-latency linear16 PCM streaming fallback for real-time preset voice replies in Companion chat |
 | `VoiceCloningService` | Instant Voice Cloning | `/voices/create`, `/voices/clone/stream` | Consent-gated voice cloning from a 5–20s sample (converts non-WAV uploads via FFmpeg) and 24 kHz linear16 mono PCM streaming synthesis |
 
----
+### Supported Languages (10)
 
-## Architecture
+Consistent support across interviews, mid-session switching, documents, voice-clone test phrases, typed script detection, small-talk replies, and insufficient-evidence fallbacks:
 
-### Production Deployment
-- **Frontend:** AWS Amplify Gen 3 (`ap-southeast-2`), auto-deployed from GitHub `main` (`root: frontend`).
-- **Backend API & Worker:** Separate AWS ECS Fargate services (`sarvam-backend-service` with `JOB_EXECUTION_MODE=api`, `sarvam-worker-service` for background jobs), fronted by API Gateway HTTP v2 → ALB, images in ECR, secrets in AWS Secrets Manager.
-- **Database, Auth & Storage:** Supabase Mumbai (`ap-south-1`) with PostgreSQL + `pgvector`, JWT Auth, and private `original-recordings` / `generated-audio` buckets.
-- **Performance & Production Hardening:** Batched entity reads, parallelized auth/profile/voice signed-URL calls, column projections, auth-gated `TTLCache` with invalidation on writes, thread-safe pooled `httpx` clients, graceful executor drain before closing HTTP pools, and verified-JWT + trusted-proxy (`TRUSTED_PROXY_HOPS`) rate limiting.
-
-### Local Development
-```text
-frontend/   Next.js 16, React 19, Tailwind CSS v4, Motion   (Supabase Auth sign-in)
-backend/    FastAPI modular monolith                        (Sarvam APIs, job runner, RBAC, consent)
-Supabase    PostgreSQL + pgvector + Auth + private Storage  (4 SQL migrations)
-start.ps1   Windows launcher for backend (:8000) + frontend (:3000)
-```
-
-> **Security:** The browser never receives `SARVAM_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, or `SUPABASE_JWT_SECRET`. Only `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY` belong in `frontend/.env.local`.
-
-### Project Structure
-
-```text
-├── README.md
-├── start.ps1
-├── docs/screenshots/                # Live site screenshots embedded in README
-├── backend/
-│   ├── main.py                      # FastAPI app factory, middleware, routers, stale-job recovery
-│   ├── requirements.txt             # Python 3.12 dependencies
-│   ├── Dockerfile & .dockerignore   # Container image (bundles FFmpeg)
-│   ├── .env.example                 # Safe backend env template
-│   ├── core/                        # Config, Supabase client, DI, TTLCache, JWT auth, RBAC, errors, logging, rate limit
-│   ├── models/                      # Domain enums, 10 interview categories, Bulbul emotion tags
-│   ├── migrations/
-│   │   ├── 001_initial_schema.sql   # 19-table schema, pg_trgm, FTS/GIN, RLS, RPCs & storage buckets
-│   │   ├── 002_vector_search.sql    # pgvector extension, vector(768) embeddings & match_memory_chunks RPC
-│   │   ├── 003_family_sharing.sql   # family_invites table & email columns
-│   │   └── 004_documents.sql        # document_meta jsonb, 'document' recording type & 'document_reading' job type
-│   ├── prompts/                     # Interview (v3), cleaning, extraction, grounded chat (v3) & companion prompts
-│   ├── repositories/                # Repository protocol + in-memory & Supabase implementations
-│   ├── schemas/                     # Pydantic request/response models
-│   ├── services/                    # Sarvam adapters (incl. Document AI & redaction), audio, retrieval, chat, small talk, mailer
-│   ├── workers/                     # Background job runner & task handlers (incl. document_reading)
-│   ├── routes/                      # System + /api/v1 routers
-│   └── tests/                       # Pytest suite (78 tests: auth, consent, documents, extraction, i18n, perf, usability)
-└── frontend/
-    ├── .env.example                 # Safe frontend env template
-    ├── app/                         # Routes: /, /login, /reset, /family, /family/[id]
-    ├── components/                  # 5 workspace tabs, Documents modal, live interview, scrolling meadow, ConfirmDialog
-    ├── lib/                         # Typed API client (portrait fallback), 10-language helpers, voice streaming helpers
-    └── public/                      # Static assets & credits
-```
+`hi-IN` (Hindi) · `en-IN` (English) · `bn-IN` (Bengali) · `ta-IN` (Tamil) · `te-IN` (Telugu) · `mr-IN` (Marathi) · `gu-IN` (Gujarati) · `kn-IN` (Kannada) · `ml-IN` (Malayalam) · `pa-IN` (Punjabi)
 
 ---
 
-## API Overview
+## For developers
 
-Interactive OpenAPI docs run at `http://localhost:8000/docs`. Responses use `{ data, meta }` / `{ error }` JSON envelopes with `X-Request-ID` tracing.
+Next.js 16 and React 19 on the front, a FastAPI modular monolith behind it, and Supabase for Postgres, `pgvector`, sign-in and private files.
 
-- **System (root):** `GET /health`, `GET /ready`
-- **Profiles (`/api/v1/profiles`):** CRUD + private portrait `GET`/`POST /{profile_id}/photo`
-- **Consent (`/api/v1/profiles/{profile_id}/consent`):** view, grant, revoke (`story_storage`, `voice_cloning`)
-- **Family Sharing:** `GET`/`POST /api/v1/profiles/{profile_id}/members`, `PATCH`/`DELETE /{profile_id}/members/{member_id}`, `GET /api/v1/invites`, `POST /api/v1/invites/{invite_id}/accept|decline`
-- **Interviews (`/api/v1/interviews`):** `GET /categories?language=...`, create, inspect, `POST /{interview_id}/next-question` (returns `language` + `language_switched`), `POST /{interview_id}/complete`
-- **Recordings (`/api/v1/recordings`):** list, create, signed upload/audio URLs, complete upload, delete, transcribe, get/save transcript
-- **Documents (`/api/v1/documents`):** list/create, `GET /{document_id}/file` (signed original URL), `POST /{document_id}/read` (Sarvam Document AI OCR job), `GET`/`DELETE /{document_id}`
-- **Memories (`/api/v1`):** `POST /recordings/{recording_id}/extract-memories`, plus list, search, get, update, verify, sources, delete under `/memories`
-- **Life Graph (`/api/v1`):** `GET /timeline/{profile_id}`, `GET /entities/{profile_id}`, `GET /memories/{memory_id}/events`
-- **Chat & Companion (`/api/v1/chat`):** conversations & messages, `POST /{profile_id}/transcribe` (not archived), `POST /{profile_id}/companion`, `GET /{profile_id}/speech/{speech_id}`
-- **Voices (`/api/v1/voices`):** list, create, get, test synthesis, approve, delete
-- **Narration (`/api/v1/narration`):** create, get, signed audio URL, delete
-- **Jobs (`/api/v1/jobs`):** get status, cancel
-
----
+<details>
+<summary><b>Run it locally</b></summary>
 
 ## Local Setup
 
@@ -200,12 +203,10 @@ docker build -t the-last-human-backend .
 docker run --env-file .env -p 8000:8000 the-last-human-backend
 ```
 
----
-
 ## Tests & Checks
 
 ```bash
-# Backend (pytest — 78 tests)
+# Backend (pytest — 79 tests)
 cd backend
 .venv\Scripts\python.exe -m pytest -q
 
@@ -229,6 +230,94 @@ Measured against the live Sydney ECS deployment (`sarvam-backend:6` → `sarvam-
 
 Stress tests also verified: **0 duplicate executions** across 40 concurrent `JobRunner` jobs, **1 unique job / 19 hits** in a 20-thread idempotency race, lease recovery with stale-worker fencing, **180/180** auth/RBAC matrix matches, exact **`300×200 / 10×429`** per-user rate limiting, **505/505 `200 OK`** on production read-only ramps, and **7/7** live Sarvam API checks (including `bn` → `hi-IN` enforcement on `grounded-chat-v3`).
 
+</details>
+
+<details>
+<summary><b>Architecture and project structure</b></summary>
+
+## Architecture
+
+### Production Deployment
+- **Frontend:** AWS Amplify Gen 3 (`ap-southeast-2`), auto-deployed from GitHub `main` (`root: frontend`).
+- **Backend API & Worker:** Separate AWS ECS Fargate services (`sarvam-backend-service` with `JOB_EXECUTION_MODE=api`, `sarvam-worker-service` for background jobs), fronted by API Gateway HTTP v2 → ALB, images in ECR, secrets in AWS Secrets Manager.
+- **Database, Auth & Storage:** Supabase Mumbai (`ap-south-1`) with PostgreSQL + `pgvector`, JWT Auth, and private `original-recordings` / `generated-audio` buckets.
+- **Performance & Production Hardening:** Batched entity reads, parallelized auth/profile/voice signed-URL calls, column projections, auth-gated `TTLCache` with invalidation on writes, thread-safe pooled `httpx` clients, graceful executor drain before closing HTTP pools, and verified-JWT + trusted-proxy (`TRUSTED_PROXY_HOPS`) rate limiting.
+
+### Local Development
+```text
+frontend/   Next.js 16, React 19, Tailwind CSS v4, Motion   (Supabase Auth sign-in)
+backend/    FastAPI modular monolith                        (Sarvam APIs, job runner, RBAC, consent)
+Supabase    PostgreSQL + pgvector + Auth + private Storage  (4 SQL migrations)
+start.ps1   Windows launcher for backend (:8000) + frontend (:3000)
+```
+
+> **Security:** The browser never receives `SARVAM_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, or `SUPABASE_JWT_SECRET`. Only `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY` belong in `frontend/.env.local`.
+
+### Project Structure
+
+```text
+├── README.md
+├── start.ps1
+├── docs/                            # Poster, story film and screenshots
+├── backend/
+│   ├── main.py                      # FastAPI app factory, middleware, routers, stale-job recovery
+│   ├── requirements.txt             # Python 3.12 dependencies
+│   ├── Dockerfile & .dockerignore   # Container image (bundles FFmpeg)
+│   ├── .env.example                 # Safe backend env template
+│   ├── core/                        # Config, Supabase client, DI, TTLCache, JWT auth, RBAC, errors, logging, rate limit
+│   ├── models/                      # Domain enums, 10 interview categories, Bulbul emotion tags
+│   ├── migrations/
+│   │   ├── 001_initial_schema.sql   # 19-table schema, pg_trgm, FTS/GIN, RLS, RPCs & storage buckets
+│   │   ├── 002_vector_search.sql    # pgvector extension, vector(768) embeddings & match_memory_chunks RPC
+│   │   ├── 003_family_sharing.sql   # family_invites table & email columns
+│   │   └── 004_documents.sql        # document_meta jsonb, 'document' recording type & 'document_reading' job type
+│   ├── prompts/                     # Interview (v3), cleaning, extraction, grounded chat (v3) & companion prompts
+│   ├── repositories/                # Repository protocol + in-memory & Supabase implementations
+│   ├── schemas/                     # Pydantic request/response models
+│   ├── services/                    # Sarvam adapters (incl. Document AI & redaction), audio, retrieval, chat, small talk, mailer
+│   ├── workers/                     # Background job runner & task handlers (incl. document_reading)
+│   ├── routes/                      # System + /api/v1 routers
+│   └── tests/                       # Pytest suite (79 tests: auth, consent, documents, extraction, i18n, perf, usability)
+└── frontend/
+    ├── .env.example                 # Safe frontend env template
+    ├── app/                         # Routes: /, /login, /reset, /family, /family/[id]
+    ├── components/                  # 5 workspace tabs, Documents modal, live interview, scrolling meadow, ConfirmDialog
+    ├── lib/                         # Typed API client (portrait fallback), 10-language helpers, voice streaming helpers
+    └── public/                      # Static assets & credits
+```
+
+</details>
+
+<details>
+<summary><b>API reference</b></summary>
+
+## API Overview
+
+Interactive OpenAPI docs run at `http://localhost:8000/docs`. Responses use `{ data, meta }` / `{ error }` JSON envelopes with `X-Request-ID` tracing.
+
+- **System (root):** `GET /health`, `GET /ready`
+- **Profiles (`/api/v1/profiles`):** CRUD + private portrait `GET`/`POST /{profile_id}/photo`
+- **Consent (`/api/v1/profiles/{profile_id}/consent`):** view, grant, revoke (`story_storage`, `voice_cloning`)
+- **Family Sharing:** `GET`/`POST /api/v1/profiles/{profile_id}/members`, `PATCH`/`DELETE /{profile_id}/members/{member_id}`, `GET /api/v1/invites`, `POST /api/v1/invites/{invite_id}/accept|decline`
+- **Interviews (`/api/v1/interviews`):** `GET /categories?language=...`, create, inspect, `POST /{interview_id}/next-question` (returns `language` + `language_switched`), `POST /{interview_id}/complete`
+- **Recordings (`/api/v1/recordings`):** list, create, signed upload/audio URLs, complete upload, delete, transcribe, get/save transcript
+- **Documents (`/api/v1/documents`):** list/create, `GET /{document_id}/file` (signed original URL), `POST /{document_id}/read` (Sarvam Document AI OCR job), `GET`/`DELETE /{document_id}`
+- **Memories (`/api/v1`):** `POST /recordings/{recording_id}/extract-memories`, plus list, search, get, update, verify, sources, delete under `/memories`
+- **Life Graph (`/api/v1`):** `GET /timeline/{profile_id}`, `GET /entities/{profile_id}`, `GET /memories/{memory_id}/events`
+- **Chat & Companion (`/api/v1/chat`):** conversations & messages, `POST /{profile_id}/transcribe` (not archived), `POST /{profile_id}/companion`, `GET /{profile_id}/speech/{speech_id}`
+- **Voices (`/api/v1/voices`):** list, create, get, test synthesis, approve, delete
+- **Narration (`/api/v1/narration`):** create, get, signed audio URL, delete
+- **Jobs (`/api/v1/jobs`):** get status, cancel
+
+## Live Deployment & Demo
+
+- **Demo Video (YouTube):** [Watch the demo](https://youtu.be/uFlhHFDRVKI?si=twGb-lhZiFRs1OmZ)
+- **Web App (Frontend):** https://sarvam-year-end-hackathon.amplify.app *(AWS Amplify Gen 3, auto-deployed from `main`)*
+- **API Base URL (Backend):** https://h3exuc4ve6.execute-api.ap-southeast-2.amazonaws.com *(API Gateway HTTP v2 → ALB → ECS Fargate)*
+- **Health Checks:** [`/health`](https://h3exuc4ve6.execute-api.ap-southeast-2.amazonaws.com/health) · [`/ready`](https://h3exuc4ve6.execute-api.ap-southeast-2.amazonaws.com/ready)
+
+</details>
+
 ---
 
 ## Known Limits
@@ -245,3 +334,4 @@ Stress tests also verified: **0 duplicate executions** across 40 concurrent `Job
 
 - Agent face: [OrbUI Two Eyes](https://orbui.dev/components/two-eyes), MIT licensed ([`frontend/lib/agent-LICENSE.txt`](frontend/lib/agent-LICENSE.txt)).
 - Backdrop photo credit: [`frontend/public/hands-credit.txt`](frontend/public/hands-credit.txt).
+- Film music: “Whispering wind” by zero-project (Jamendo), CC BY.
