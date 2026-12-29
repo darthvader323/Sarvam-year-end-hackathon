@@ -24,9 +24,6 @@ Preserve a family member's stories, then ask about them in another language and 
    someone else is never quoted as their words. Identity and account numbers are hidden in the text.
    Needs `backend/migrations/004_documents.sql`.
 
-Each memory in the Archive can also be narrated, with Bulbul v4 Pro or a
-consented cloned voice.
-
 ## Architecture
 
 ```text

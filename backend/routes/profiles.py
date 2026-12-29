@@ -1,8 +1,17 @@
-from concurrent.futures import ThreadPoolExecutor
-
 from fastapi import APIRouter, Body, Depends, Query, status
 
-from core.deps import AppContainer, get_container, require_profile_access
+from core.cache import (
+    PROFILE_STATS_TTL_SECONDS,
+    profile_stats_key,
+    signed_url_prefix,
+    timeline_prefix,
+)
+from core.deps import (
+    AppContainer,
+    get_container,
+    require_profile_access,
+    require_profile_access_with_role,
+)
 from core.errors import BadRequestError, ForbiddenError, PayloadTooLargeError
 from core.responses import ok, paginated
 from core.security import AuthenticatedUser, get_current_user
@@ -14,8 +23,24 @@ router = APIRouter(prefix="/profiles", tags=["Profiles"])
 
 _MAX_PHOTO_BYTES = 2 * 1024 * 1024
 
-# Each database query is a network round trip, so the list runs them side by side.
-_queries = ThreadPoolExecutor(max_workers=12, thread_name_prefix="profile-list")
+
+def _get_profile_stats(container: AppContainer, profile_id: str, *, include_latest: bool = True) -> dict:
+    key = profile_stats_key(profile_id)
+    cached = container.cache.get(key)
+    if cached is not None and (not include_latest or "last_recorded_at" in cached):
+        return cached
+    repo = container.repo
+    mem_fut = container.db_pool.submit(repo.count_profile_memories, profile_id)
+    rec_fut = container.db_pool.submit(repo.count_profile_recordings, profile_id)
+    latest_fut = container.db_pool.submit(repo.latest_recording_at, profile_id) if include_latest else None
+    stats = {
+        "memory_count": mem_fut.result(),
+        "recording_count": rec_fut.result(),
+    }
+    if latest_fut is not None:
+        stats["last_recorded_at"] = latest_fut.result()
+    container.cache.set(key, stats, PROFILE_STATS_TTL_SECONDS)
+    return stats
 
 
 def _photo_path(profile_id: str) -> str:
@@ -62,13 +87,8 @@ def list_profiles(
     container: AppContainer = Depends(get_container),
 ):
     items, total = container.repo.list_profiles_for_user(user.user_id, page=page, limit=limit)
-    repo = container.repo
-    stats = [
-        (
-            _queries.submit(repo.count_profile_memories, p["profile_id"]),
-            _queries.submit(repo.count_profile_recordings, p["profile_id"]),
-            _queries.submit(repo.latest_recording_at, p["profile_id"]),
-        )
+    futures = [
+        container.db_pool.submit(_get_profile_stats, container, p["profile_id"], include_latest=True)
         for p in items
     ]
     enriched = [
@@ -78,13 +98,14 @@ def list_profiles(
             "full_name": p.get("full_name"),
             "preferred_language": p["preferred_language"],
             "description": p.get("description"),
-            "memory_count": memories.result(),
-            "recording_count": recordings.result(),
-            "last_recorded_at": latest.result(),
+            "memory_count": stat["memory_count"],
+            "recording_count": stat["recording_count"],
+            "last_recorded_at": stat.get("last_recorded_at"),
             "created_at": p["created_at"],
             "updated_at": p["updated_at"],
         }
-        for p, (memories, recordings, latest) in zip(items, stats)
+        for p, fut in zip(items, futures)
+        for stat in (fut.result(),)
     ]
     return paginated(enriched, page=page, limit=limit, total=total)
 
@@ -95,13 +116,20 @@ def get_profile(
     user: AuthenticatedUser = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ):
-    profile = require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
-    role = container.repo.get_member_role(profile_id, user.user_id)
-    members = (
-        container.repo.list_family_members(profile_id)
-        if role == FamilyRole.OWNER.value
-        else []
+    # Parallel auth fetch eliminates the duplicate get_member_role round trip.
+    profile, role = require_profile_access_with_role(container, profile_id, user, FamilyRole.VIEWER)
+    stats_fut = container.db_pool.submit(
+        _get_profile_stats, container, profile_id, include_latest=False
     )
+    consents_fut = container.db_pool.submit(container.repo.get_latest_consents, profile_id)
+    members_fut = (
+        container.db_pool.submit(container.repo.list_family_members, profile_id)
+        if role == FamilyRole.OWNER.value
+        else None
+    )
+    stats = stats_fut.result()
+    consents = consents_fut.result()
+    members = members_fut.result() if members_fut is not None else []
     return ok(
         {
             "profile_id": profile["profile_id"],
@@ -110,9 +138,9 @@ def get_profile(
             "preferred_language": profile["preferred_language"],
             "date_of_birth": profile.get("date_of_birth"),
             "description": profile.get("description"),
-            "memory_count": container.repo.count_profile_memories(profile_id),
-            "recording_count": container.repo.count_profile_recordings(profile_id),
-            "consents": container.repo.get_latest_consents(profile_id),
+            "memory_count": stats["memory_count"],
+            "recording_count": stats["recording_count"],
+            "consents": consents,
             "role": role,
             "family_members": members,
             "created_at": profile["created_at"],
@@ -151,6 +179,9 @@ def delete_profile(
 ):
     require_profile_access(container, profile_id, user, FamilyRole.OWNER)
     container.repo.update_profile(profile_id, {"status": ProfileStatus.DELETING.value})
+    container.cache.delete(profile_stats_key(profile_id))
+    container.cache.invalidate_prefix(timeline_prefix(profile_id))
+    container.cache.invalidate_prefix(signed_url_prefix(profile_id))
     job, _ = container.job_runner.enqueue(
         profile_id=profile_id,
         job_type=JobType.PROFILE_DELETION,

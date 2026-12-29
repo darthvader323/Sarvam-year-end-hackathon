@@ -108,4 +108,5 @@ export type InterviewCategory = {
   description: string;
   starter_question_hi: string;
   starter_question_en: string;
+  starter_question?: string;
 };

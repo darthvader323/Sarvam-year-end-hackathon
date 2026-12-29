@@ -7,6 +7,7 @@ import io
 import shutil
 import subprocess
 import tempfile
+import threading
 import wave
 from collections.abc import Iterator
 from pathlib import Path
@@ -130,15 +131,41 @@ def pcm_to_wav(pcm: bytes, *, sample_rate: int = PCM_RATE) -> bytes:
     return output.getvalue()
 
 
+_clients_lock = threading.Lock()
 _clients: dict[tuple[Any, float], httpx.Client] = {}
 
 
 def pooled_client(timeout: float) -> httpx.Client:
-    """One kept-alive connection pool, so each request does not pay for a new TLS handshake."""
+    """One kept-alive connection pool per timeout, guarded for safe concurrent creation."""
     key = (httpx.Client, timeout)
-    if key not in _clients:
-        _clients[key] = httpx.Client(timeout=timeout, limits=httpx.Limits(keepalive_expiry=60))
-    return _clients[key]
+    client = _clients.get(key)
+    if client is not None:
+        return client
+    with _clients_lock:
+        client = _clients.get(key)
+        if client is None:
+            client = httpx.Client(
+                timeout=timeout,
+                limits=httpx.Limits(
+                    max_connections=100,
+                    max_keepalive_connections=20,
+                    keepalive_expiry=60,
+                ),
+            )
+            _clients[key] = client
+        return client
+
+
+def close_pooled_clients() -> None:
+    """Close shared outbound HTTP clients cleanly during shutdown."""
+    with _clients_lock:
+        clients = list(_clients.values())
+        _clients.clear()
+    for client in clients:
+        try:
+            client.close()
+        except Exception:
+            pass
 
 
 def stream_audio(url: str, *, timeout: float, error_code: str, message: str, **request: Any) -> Iterator[bytes]:

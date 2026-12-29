@@ -235,3 +235,75 @@ def test_small_talk_is_answered_but_real_questions_are_not():
     for line in ["how are you related to Ramesh?", "aapka bachpan kaisa tha", "what was your hometown", "who was your mother", "hello, where did they work?", "आपका बचपन कैसा था"]:
         assert small_talk_reply(line, "en-IN", "Dada") is None, line
     assert "ठीक" in small_talk_reply("kaise ho", "hi-IN", "दादा")
+
+
+def test_canned_chat_replies_cover_all_10_languages():
+    from services.chat import _insufficient_reply
+    from services.small_talk import small_talk_reply
+
+    codes = ["hi-IN", "en-IN", "bn-IN", "ta-IN", "te-IN", "mr-IN", "gu-IN", "kn-IN", "ml-IN", "pa-IN"]
+    insufficient = {_insufficient_reply(code) for code in codes}
+    greetings = {small_talk_reply("hello", code, "Dada") for code in codes}
+    assert len(insufficient) == 10
+    assert len(greetings) == 10
+    assert all(greetings)
+
+
+def test_chat_translates_when_llm_mirrors_wrong_script(test_env):
+    from services.mayura import TranslationResult
+    from services.sarvam_llm import LLMCompletionResult
+    from tests.conftest import auth_headers, create_profile_with_consent, upload_test_recording
+
+    client, repo = test_env["client"], test_env["repo"]
+    pid = create_profile_with_consent(client, "user-1")
+    rid = upload_test_recording(test_env, pid, "user-1")
+    hdrs = auth_headers("user-1")
+    client.post(f"/api/v1/recordings/{rid}/transcribe", headers=hdrs, json={})
+    client.post(f"/api/v1/recordings/{rid}/extract-memories", headers=hdrs, json={})
+    mem = repo.list_memories(pid)[0][0]
+    repo.update_memory(mem["memory_id"], {"verification_status": "verified"})
+
+    conv_id = client.post(
+        f"/api/v1/chat/{pid}/conversations",
+        headers=hdrs,
+        json={"title": "Test", "response_language": "hi-IN"},
+    ).json()["data"]["conversation_id"]
+
+    # Simulate LLM echoing Bengali script despite response_language="hi-IN"
+    test_env["llm"].complete = lambda **_: LLMCompletionResult(
+        content=f'{{"answer": "দাদা ছোটবেলায় ক্রিকেট খেলতেন।", "language": "hi-IN", "evidence_ids": ["{mem["memory_id"]}"], "answer_status": "answered"}}',
+        model="fake",
+    )
+    calls = []
+
+    def fake_translate(text, **kwargs):
+        calls.append((text, kwargs.get("target_language_code")))
+        return TranslationResult(
+            translated_text="दादा बचपन में क्रिकेट खेलते थे।",
+            source_language_code=kwargs.get("source_language_code", "bn-IN"),
+            target_language_code=kwargs.get("target_language_code", "hi-IN"),
+            model="fake",
+        )
+
+    test_env["container"].retrieval.mayura.translate = fake_translate
+
+    res = client.post(
+        f"/api/v1/chat/conversations/{conv_id}/messages",
+        headers=hdrs,
+        json={"message": "দাদা ছোটবেলায় কী খেলতেন?", "response_language": "hi-IN", "generate_audio": False},
+    )
+    assert res.status_code == 200
+    assert res.json()["data"]["answer"] == "दादा बचपन में क्रिकेट खेलते थे।"
+    assert calls and calls[-1][1] == "hi-IN"
+
+    # Dominant-script check: short Hindi quote inside an English answer must stay English.
+    from services.chat import _dominant_script_language
+
+    assert (
+        _dominant_script_language(
+            'DADA played cricket and football. As DADA recalled, "हम बचपन में क्रिकेट खेलते थे।"',
+            default="en-IN",
+        )
+        == "en-IN"
+    )
+    assert _dominant_script_language("DADA ছোটবেলায় ক্রিকেট এবং ফুটবল খেলতেন।", default="hi-IN") == "bn-IN"

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api, message } from "@/lib/api";
 import type { Profile, Role } from "@/lib/types";
-import { ErrorNote, Skeleton } from "./ui";
+import { ConfirmDialog, ErrorNote, Skeleton } from "./ui";
 
 type Invitation = { email: string; email_sent: boolean; subject: string; message: string };
 type Member = { id: string; email: string | null; role: Role; status: "joined" | "invited"; you: boolean };
@@ -27,6 +27,7 @@ export function FamilyAccess({ profile }: { profile: Profile }) {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<Invitation | null>(null);
   const [copied, setCopied] = useState(false);
+  const [pendingRemove, setPendingRemove] = useState<Member | null>(null);
   const [error, setError] = useState("");
 
   const load = useCallback(() => {
@@ -56,12 +57,16 @@ export function FamilyAccess({ profile }: { profile: Profile }) {
     });
   };
 
-  function remove(m: Member) {
-    const who = m.you ? "leave this archive" : m.status === "invited" ? `cancel the invitation for ${m.email}` : `remove ${m.email ?? "this person"}`;
-    if (!confirm(`Do you want to ${who}?`)) return;
-    act(async () => {
-      await api(`${base}/${m.id}`, "DELETE");
-      if (m.you) router.replace("/family");
+  async function confirmRemove() {
+    if (!pendingRemove) return;
+    const m = pendingRemove;
+    await act(async () => {
+      try {
+        await api(`${base}/${m.id}`, "DELETE");
+        if (m.you) router.replace("/family");
+      } finally {
+        setPendingRemove(null);
+      }
     });
   }
 
@@ -111,13 +116,41 @@ export function FamilyAccess({ profile }: { profile: Profile }) {
               <span className="text-xs text-sepia">{ROLES[m.role][0]}: {ROLES[m.role][1]}</span>
             )}
             {(owner || m.you) && (
-              <button className="btn-ghost !size-8 !p-0" disabled={busy} aria-label={m.you ? "Leave" : `Remove ${m.email ?? "account owner"}`} title={m.you ? "Leave" : "Remove"} onClick={() => remove(m)}>
+              <button className="btn-ghost !size-8 !p-0" disabled={busy} aria-label={m.you ? "Leave" : `Remove ${m.email ?? "account owner"}`} title={m.you ? "Leave" : "Remove"} onClick={() => setPendingRemove(m)}>
                 {m.you ? <LogOut size={14} /> : <Trash2 size={14} />}
               </button>
             )}
           </li>
         ))}
       </ul>
+      <ConfirmDialog
+        open={!!pendingRemove}
+        title={
+          pendingRemove?.you
+            ? "Leave this archive?"
+            : pendingRemove?.status === "invited"
+              ? "Cancel invitation?"
+              : "Remove family member?"
+        }
+        message={
+          pendingRemove?.you
+            ? "You will lose access to this family archive until someone invites you again."
+            : pendingRemove?.status === "invited"
+              ? `The pending invitation for ${pendingRemove.email} will be cancelled.`
+              : `${pendingRemove?.email ?? "This person"} will lose access to this archive immediately.`
+        }
+        confirmLabel={
+          pendingRemove?.you
+            ? "Leave archive"
+            : pendingRemove?.status === "invited"
+              ? "Cancel invitation"
+              : "Remove"
+        }
+        danger
+        busy={busy}
+        onClose={() => setPendingRemove(null)}
+        onConfirm={confirmRemove}
+      />
     </section>
   );
 }

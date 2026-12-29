@@ -4,7 +4,7 @@ import { FileText, Trash2, Upload } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, LANGUAGES, message, waitForJob } from "@/lib/api";
 import type { DocumentItem, Profile } from "@/lib/types";
-import { Busy, ErrorNote, Modal } from "./ui";
+import { Busy, ConfirmDialog, ErrorNote, Modal } from "./ui";
 
 export const WRITTEN = { them: "Written by them", about: "Written about them", record: "Official record" } as const;
 const WRITING = { printed: "Printed", handwritten: "Handwritten", mixed: "Both" } as const;
@@ -59,6 +59,7 @@ function Panel({ profile, onChange }: { profile: Profile; onChange: () => void }
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [doomed, setDoomed] = useState<DocumentItem | null>(null);
 
   const load = useCallback(async () => {
     const list = await api<DocumentItem[]>(`/documents?profile_id=${pid}`);
@@ -116,7 +117,6 @@ function Panel({ profile, onChange }: { profile: Profile; onChange: () => void }
     });
 
   const remove = (d: DocumentItem) =>
-    confirm(d.memory_count ? "Delete this document and the memories made from it?" : "Delete this document?") &&
     act("Deleting…", async () => {
       const job = await api(`/documents/${d.document_id}`, "DELETE");
       await waitForJob(job.job_id);
@@ -193,11 +193,24 @@ function Panel({ profile, onChange }: { profile: Profile; onChange: () => void }
               await check(d.document_id);
             })}>Try again</button>}
             <button className="btn-ghost" disabled={!!busy} onClick={() => act("Opening…", () => openOriginal(d.document_id))}>Original</button>
-            <button className="btn-ghost !size-10 !p-0" aria-label={`Delete ${d.title}`} title="Delete" disabled={!!busy} onClick={() => remove(d)}><Trash2 size={15} /></button>
+            <button className="btn-ghost !size-10 !p-0" aria-label={`Delete ${d.title}`} title="Delete" disabled={!!busy} onClick={() => setDoomed(d)}><Trash2 size={15} /></button>
           </li>
         ))}
       </ul>
       {items?.length === 0 && <p className="text-center text-sm text-sepia">No documents yet.</p>}
+      <ConfirmDialog
+        open={!!doomed}
+        title="Delete this document?"
+        message={doomed?.memory_count ? "The document and the memories made from it are deleted for good." : "The document is deleted for good."}
+        confirmLabel="Delete document"
+        danger
+        onClose={() => setDoomed(null)}
+        onConfirm={() => {
+          const d = doomed!;
+          setDoomed(null);
+          remove(d);
+        }}
+      />
     </div>
   );
 }

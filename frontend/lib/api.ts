@@ -144,16 +144,59 @@ export async function narrate(body: Record<string, unknown>): Promise<string> {
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Shrink a chosen picture to a modest JPEG before it is stored. */
-export async function toPortrait(file: File): Promise<Blob> {
-  const image = await createImageBitmap(file);
-  const scale = Math.min(1, 900 / Math.max(image.width, image.height));
+async function drawScaledToJpeg(source: CanvasImageSource, width: number, height: number): Promise<Blob> {
+  if (!width || !height) throw new Error("That photo appears to be empty. Please choose another image.");
+  const scale = Math.min(1, 900 / Math.max(width, height));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(image.width * scale);
-  canvas.height = Math.round(image.height * scale);
-  canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("This browser could not process the photograph.");
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("That picture could not be read."))), "image/jpeg", 0.85),
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error("That picture could not be read."))),
+      "image/jpeg",
+      0.85,
+    ),
   );
+}
+
+function loadImageElement(file: File): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("IMG_DECODE_FAILED"));
+    };
+    img.src = url;
+  });
+}
+
+export async function toPortrait(file: File): Promise<Blob> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    try {
+      return await drawScaledToJpeg(bitmap, bitmap.width, bitmap.height);
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    // Some Android Chrome builds fail createImageBitmap on gallery JPEGs that <img> still decodes.
+    try {
+      const img = await loadImageElement(file);
+      return await drawScaledToJpeg(img, img.naturalWidth, img.naturalHeight);
+    } catch {
+      throw new Error(
+        "That photo format couldn't be read in this browser. Please try a standard JPG, PNG, or WebP image.",
+      );
+    }
+  }
 }
 
 // The script each language is written in; Hindi and Marathi share one.
@@ -171,9 +214,43 @@ function isRomanHindi(text: string) {
   return found >= 2 || (found === 1 && text.trim().split(/\s+/).length <= 3);
 }
 
+// Default short sample sentence for testing a cloned voice in each supported language.
+const VOICE_TEST_PHRASES: Record<string, string> = {
+  "hi-IN": "नमस्ते। यह मेरी आवाज़ का एक परीक्षण है।",
+  "en-IN": "Hello. This is a test of my preserved voice.",
+  "bn-IN": "নমস্কার। এটি আমার সংরক্ষিত কণ্ঠস্বরের একটি পরীক্ষা।",
+  "ta-IN": "வணக்கம். இது எனது பாதுகாக்கப்பட்ட குரலின் சோதனை.",
+  "te-IN": "నమస్కారం. ఇది నా భద్రపరిచిన స్వరం యొక్క పరీక్ష.",
+  "mr-IN": "नमस्कार. ही माझ्या जतन केलेल्या आवाजाची चाचणी आहे.",
+  "gu-IN": "નમસ્તે. આ મારા સાચવેલા અવાજની કસોટી છે.",
+  "kn-IN": "ನಮಸ್ಕಾರ. ಇದು ನನ್ನ ಸಂರಕ್ಷಿಸಿದ ಧ್ವನಿಯ ಪರೀಕ್ಷೆ.",
+  "ml-IN": "നമസ്കാരം. ഇത് എന്റെ സംരക്ഷിച്ച ശബ്ദത്തിന്റെ ഒരു പരീക്ഷണമാണ്.",
+  "pa-IN": "ਸਤ ਸ੍ਰੀ ਅਕਾਲ। ਇਹ ਮੇਰੀ ਸੰਭਾਲੀ ਹੋਈ ਆਵਾਜ਼ ਦੀ ਇੱਕ ਪਰਖ ਹੈ।",
+};
+
+/** Pick the cloned-voice test sentence and BCP-47 code for a profile's preferred language. */
+export function voiceTestPhrase(preferredLanguage: string): { language: string; text: string } {
+  const normalized = (preferredLanguage || "en-IN").trim().toLowerCase();
+  const match = LANGUAGES.find(([code]) => code.toLowerCase() === normalized || code.slice(0, 2) === normalized.slice(0, 2))?.[0] ?? "en-IN";
+  return { language: match, text: VOICE_TEST_PHRASES[match] ?? VOICE_TEST_PHRASES["en-IN"] };
+}
+
 /** The language to answer in. A detected language is ignored when the words are not written in its script. */
 export function replyLanguage(text: string, spoken: string | null): string {
   const detected = LANGUAGES.find(([code]) => code === spoken)?.[0];
   if (detected && (detected === "en-IN" || SCRIPTS[detected.slice(0, 2)].test(text))) return detected;
-  return SCRIPTS.hi.test(text) || isRomanHindi(text) ? "hi-IN" : "en-IN";
+  // Check unique Indic scripts first; Devanagari (hi/mr) falls back to hi-IN when spoken language is absent.
+  for (const [prefix, code] of [
+    ["bn", "bn-IN"],
+    ["pa", "pa-IN"],
+    ["gu", "gu-IN"],
+    ["ta", "ta-IN"],
+    ["te", "te-IN"],
+    ["kn", "kn-IN"],
+    ["ml", "ml-IN"],
+    ["hi", "hi-IN"],
+  ] as const) {
+    if (SCRIPTS[prefix].test(text)) return code;
+  }
+  return isRomanHindi(text) ? "hi-IN" : "en-IN";
 }

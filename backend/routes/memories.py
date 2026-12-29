@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
 
+from core.cache import profile_stats_key, timeline_prefix
 from core.deps import AppContainer, get_container, require_profile_access
 from core.errors import ForbiddenError, NotFoundError
 from core.responses import ok, paginated
@@ -97,6 +98,7 @@ def list_memories(
     container: AppContainer = Depends(get_container),
 ):
     require_profile_access(container, profile_id, user, FamilyRole.VIEWER)
+    columns = "memory_id,profile_id,title,summary,category,language,verification_status,source_recording_id,created_at,updated_at"
     items, total = container.repo.list_memories(
         profile_id,
         category=category,
@@ -104,6 +106,7 @@ def list_memories(
         verification_status=verification_status,
         page=page,
         limit=limit,
+        columns=columns,
     )
     summarized = [
         {
@@ -204,6 +207,7 @@ def update_memory(
     updated = container.repo.update_memory(memory_id, updates) if updates else mem
     if updated and any(field in updates for field in ("title", "summary")):
         reindex_memory_chunks(container.repo, updated)
+    container.cache.invalidate_prefix(timeline_prefix(mem["profile_id"]))
     record_audit_event(
         container.repo,
         actor_user_id=user.user_id,
@@ -243,6 +247,7 @@ def verify_memory(
         },
     )
     container.repo.update_events_verification_for_memory(memory_id, new_status)
+    container.cache.invalidate_prefix(timeline_prefix(mem["profile_id"]))
     record_audit_event(
         container.repo,
         actor_user_id=user.user_id,
@@ -297,6 +302,8 @@ def delete_memory(
 ):
     mem = _get_authorized_memory(container, memory_id, user, FamilyRole.OWNER)
     container.repo.delete_memory(memory_id)
+    container.cache.delete(profile_stats_key(mem["profile_id"]))
+    container.cache.invalidate_prefix(timeline_prefix(mem["profile_id"]))
     record_audit_event(
         container.repo,
         actor_user_id=user.user_id,

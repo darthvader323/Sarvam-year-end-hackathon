@@ -11,7 +11,7 @@ import { InterviewReview, type Answer } from "./interview-review";
 import { LiveInterview, type LiveTurnResult } from "./live-interview";
 import { pretty } from "./memories";
 import { Clip, Recorder } from "./recorder";
-import { Busy, ErrorNote, PageHead } from "./ui";
+import { Busy, ConfirmDialog, ErrorNote, PageHead } from "./ui";
 
 const STEPS = ["Record", "Transcribe", "Approve transcript", "Review memories"];
 
@@ -24,6 +24,8 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
   const [prompt, setPrompt] = useState(0);
   const [followUp, setFollowUp] = useState("");
   const [interview, setInterview] = useState<{ id: string; category: string } | null>(null);
+  const [manualLanguage, setManualLanguage] = useState(profile.preferred_language);
+  const [pendingRejectId, setPendingRejectId] = useState<string | null>(null);
   const [clip, setClip] = useState<Clip | null>(null);
   const [live, setLive] = useState(false);
   const [round, setRound] = useState(0);
@@ -40,16 +42,20 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
 
   const extracting = answers.filter((a) => a.state === "finding").length;
   const topic = topics[prompt];
-  const question = followUp || (topic ? (hindi ? topic.starter_question_hi : topic.starter_question_en) : "");
+  const question = followUp || (topic ? (topic.starter_question || (hindi ? topic.starter_question_hi : topic.starter_question_en)) : "");
 
   useEffect(() => {
-    api<InterviewCategory[]>("/interviews/categories")
+    setManualLanguage(profile.preferred_language);
+  }, [profile.preferred_language]);
+
+  useEffect(() => {
+    api<InterviewCategory[]>(`/interviews/categories?language=${encodeURIComponent(profile.preferred_language)}`)
       .then((list) => {
         setTopics(list);
         setPrompt(Math.max(0, list.findIndex((t) => t.id === startTopic)));
       })
       .catch((e) => setError(message(e)));
-  }, [startTopic]);
+  }, [startTopic, profile.preferred_language]);
   const step = found ? 3 : draft ? 2 : status ? 1 : 0;
 
   const refresh = useCallback(() => {
@@ -87,10 +93,13 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
       setStatus("Uploading the recording…");
       const category = topic.id;
       let interviewId = interview?.category === category ? interview.id : "";
+      let activeLanguage = interview?.category === category ? manualLanguage : profile.preferred_language;
       if (!interviewId) {
         const started = await api("/interviews", "POST", { profile_id: id, category, language: profile.preferred_language });
         interviewId = started.interview_id as string;
+        activeLanguage = profile.preferred_language;
         setInterview({ id: interviewId, category });
+        setManualLanguage(activeLanguage);
       }
       const recordingId = await uploadRecording(clip.wav, {
         profile_id: id,
@@ -98,7 +107,7 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
         recording_type: "interview",
         interview_id: interviewId,
         category,
-        language_hint: profile.preferred_language,
+        language_hint: activeLanguage,
         duration_seconds: clip.seconds == null ? undefined : Math.round(clip.seconds),
       }, clip.mimeType);
       // In the background: a voice that cannot be copied must not look like a failed save.
@@ -124,11 +133,14 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
       if (interview) {
         setStatus("Thinking of the next question…");
         // A failed follow-up question must not look like a failed save.
-        await api(`/interviews/${interview.id}/next-question`, "POST", {
+        await api<{ question: string; language?: string; language_switched?: boolean }>(`/interviews/${interview.id}/next-question`, "POST", {
           latest_response: text.slice(0, 5000),
-          language: profile.preferred_language,
+          language: manualLanguage,
           recording_id: recordingId,
-        }).then((next) => setFollowUp(next.question)).catch(() => {});
+        }).then((next) => {
+          setFollowUp(next.question);
+          if (next.language) setManualLanguage(next.language);
+        }).catch(() => {});
       }
     });
 
@@ -204,7 +216,7 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
     return (
       <div className="space-y-3">
         <ErrorNote text={error} />
-        <LiveInterview profile={profile} category={talking.category} topic={pretty(talking.category)} initialQuestion={talking.question} interviewId={talking.id} turnsCount={answers.length} extractingCount={extracting} memoriesCount={found?.length ?? 0} audioCache={audioCache} onTurnSaved={addAnswer} onFinish={finishInterview} />
+        <LiveInterview profile={profile} category={talking.category} topic={pretty(talking.category)} initialQuestion={talking.question} initialLanguage={profile.preferred_language} interviewId={talking.id} turnsCount={answers.length} extractingCount={extracting} memoriesCount={found?.length ?? 0} audioCache={audioCache} onTurnSaved={addAnswer} onFinish={finishInterview} />
       </div>
     );
   }
@@ -212,13 +224,20 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
   const unfinished = extracting ? [] : recordings.filter((r) => r.recording_type !== "voice_sample" && ["uploaded", "transcribed", "failed"].includes(r.status));
 
   /** Throw a recording away, for one that came out wrong. */
-  const reject = (recordingId: string) => {
-    if (!window.confirm("Reject this recording? Its audio and transcript are deleted for good. A voice already copied from it stays until you remove it in Settings.")) return;
+  const reject = (recordingId: string) => setPendingRejectId(recordingId);
+
+  const confirmReject = () => {
+    if (!pendingRejectId) return;
+    const recordingId = pendingRejectId;
     run(async () => {
       setStatus("Deleting the recording…");
-      const job = await api(`/recordings/${recordingId}`, "DELETE");
-      await waitForJob(job.job_id);
-      setDraft((d) => (d?.recordingId === recordingId ? null : d));
+      try {
+        const job = await api(`/recordings/${recordingId}`, "DELETE");
+        await waitForJob(job.job_id);
+        setDraft((d) => (d?.recordingId === recordingId ? null : d));
+      } finally {
+        setPendingRejectId(null);
+      }
     });
   };
 
@@ -263,7 +282,7 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
         </AnimatePresence>
         <div className="flex flex-wrap justify-center gap-2">
           {topics.map((t, i) => (
-            <button key={t.id} title={t.description} aria-pressed={i === prompt && !followUp} disabled={!!status || live} onClick={() => { setPrompt(i); setFollowUp(""); }} className={`cursor-pointer rounded-full px-3 py-1.5 text-xs transition ${i === prompt && !followUp ? "bg-gold/25 text-gold" : "text-sepia ring-1 ring-line hover:text-ivory"}`}>
+            <button key={t.id} title={t.description} aria-pressed={i === prompt && !followUp} disabled={!!status || live} onClick={() => { setPrompt(i); setFollowUp(""); setManualLanguage(profile.preferred_language); }} className={`cursor-pointer rounded-full px-3 py-1.5 text-xs transition ${i === prompt && !followUp ? "bg-gold/25 text-gold" : "text-sepia ring-1 ring-line hover:text-ivory"}`}>
               {t.name}
             </button>
           ))}
@@ -352,6 +371,16 @@ export function Record({ profile, startTopic, onDone }: { profile: Profile; star
         </div>
       )}
       </div>
+      <ConfirmDialog
+        open={!!pendingRejectId}
+        title="Reject this recording?"
+        message="Its audio and transcript are deleted for good. A voice already copied from it stays until you remove it in Settings."
+        confirmLabel="Reject recording"
+        danger
+        busy={status === "Deleting the recording…"}
+        onClose={() => setPendingRejectId(null)}
+        onConfirm={confirmReject}
+      />
     </div>
   );
 }

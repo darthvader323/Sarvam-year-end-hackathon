@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from core.cache import TTLCache, profile_stats_key, timeline_prefix
 from core.config import Settings
 from core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from models.enums import (
@@ -42,7 +43,13 @@ def register_job_handlers(
     bulbul: BulbulProService,
     deletion: DeletionService,
     settings: Settings,
+    cache: TTLCache,
 ) -> None:
+    def story_changed(profile_id: str) -> None:
+        """Memories were added or removed: the cached Life Graph and counts are out of date."""
+        cache.delete(profile_stats_key(profile_id))
+        cache.invalidate_prefix(timeline_prefix(profile_id))
+
     def handle_transcription(payload: dict[str, Any]) -> dict[str, Any]:
         recording_id = payload["recording_id"]
         recording = repo.get_recording(recording_id)
@@ -185,6 +192,7 @@ def register_job_handlers(
                 extraction_version=payload.get("extraction_version", "v1"),
             )
             repo.update_recording(recording_id, {"status": RecordingStatus.PROCESSED.value})
+            story_changed(recording["profile_id"])
             return {
                 "recording_id": recording_id,
                 "transcript_id": transcript["transcript_id"],
@@ -530,11 +538,13 @@ def register_job_handlers(
         )
 
     def handle_recording_deletion(payload: dict[str, Any]) -> dict[str, Any]:
-        return deletion.delete_recording_cascade(
+        result = deletion.delete_recording_cascade(
             recording_id=payload["recording_id"],
             profile_id=payload["profile_id"],
             actor_user_id=payload["actor_user_id"],
         )
+        story_changed(payload["profile_id"])
+        return result
 
     def reconcile_cancelled_job(job: dict[str, Any]) -> None:
         jtype = job.get("job_type")

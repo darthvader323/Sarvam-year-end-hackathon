@@ -11,6 +11,7 @@ from core.errors import register_exception_handlers
 from core.logging import configure_logging
 from core.middleware import RateLimitMiddleware, RequestContextMiddleware
 from core.security import SupabaseJWTVerifier
+from services.audio import close_pooled_clients
 from routes import (
     chat,
     consent,
@@ -45,7 +46,11 @@ def create_app(
         # Recover any queued or lease-expired processing jobs after restart
         shared_container.job_runner.recover_stale_jobs()
         yield
-        shared_container.job_runner.shutdown(wait=False)
+        # Drain in-flight background jobs and DB pool tasks before closing shared HTTP clients
+        # so active requests cannot hit closed-client errors during shutdown.
+        shared_container.job_runner.shutdown(wait=True)
+        shared_container.db_pool.shutdown(wait=True)
+        close_pooled_clients()
 
     app = FastAPI(
         title=cfg.app_name,

@@ -1,6 +1,7 @@
 """Documents become part of the story without being mistaken for the person's own speech."""
 from __future__ import annotations
 
+from core.cache import TTLCache
 from tests.conftest import auth_headers, create_profile_with_consent
 from services.document_ai import DocumentText, text_from_results
 from services.redaction import HIDDEN, hide_numbers
@@ -47,6 +48,7 @@ def test_document_is_read_reviewed_added_and_deleted(test_env):
         runner=container.job_runner, repo=container.repo, storage=container.storage, saaras=container.saaras,
         document_ai=reader, llm=container.llm, extraction=container.extraction, voice_cloning=container.voice_cloning,
         bulbul=container.bulbul, deletion=container.deletion, settings=container.settings,
+        cache=TTLCache(),
     )
     pid = create_profile_with_consent(client)
     headers = auth_headers("user-owner", {"Content-Type": "image/png"})

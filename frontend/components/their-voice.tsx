@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, message, waitForJob } from "@/lib/api";
+import { api, message, voiceTestPhrase, waitForJob } from "@/lib/api";
 import { approveVoice, copying, copyVoice } from "@/lib/voice-copy";
 import type { Profile, Recording, Voice } from "@/lib/types";
 import { Busy, ErrorNote } from "./ui";
@@ -51,11 +51,8 @@ export function TheirVoice({ profile, onChange, onVoices }: { profile: Profile; 
 
   const testVoice = (voiceId: string) =>
     act("Generating a test sentence…", async () => {
-      const hindi = profile.preferred_language.startsWith("hi");
-      const job = await api(`/voices/${voiceId}/test`, "POST", {
-        text: hindi ? "नमस्ते। यह मेरी आवाज़ का एक परीक्षण है।" : "Hello. This is a test of my preserved voice.",
-        language: hindi ? "hi-IN" : "en-IN",
-      });
+      const sample = voiceTestPhrase(profile.preferred_language);
+      const job = await api(`/voices/${voiceId}/test`, "POST", sample);
       await waitForJob(job.job_id);
     });
 
