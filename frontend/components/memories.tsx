@@ -156,15 +156,18 @@ export function Memories({ profile }: { profile: Profile }) {
   }, [pid]);
   useEffect(() => { load(); }, [load]);
 
+  const decades = [...new Set(items?.flatMap((m) => (m.year ? [Math.floor(m.year / 10) * 10] : [])))].sort();
+  const undated = items?.some((m) => !m.year);
+  // A choice that is no longer listed (its last memory was deleted) must not keep filtering.
+  const period = (decade === "none" ? decades.length && undated : decades.includes(Number(decade))) ? decade : "";
   const words = search.toLowerCase();
   const shown = items?.filter((m) =>
     (!status || m.verification_status === status) &&
     (!category || m.category === category) &&
-    (!decade || (decade === "none" ? !m.year : m.year != null && Math.floor(m.year / 10) * 10 === Number(decade))) &&
+    (!period || (period === "none" ? !m.year : m.year != null && Math.floor(m.year / 10) * 10 === Number(period))) &&
     (!words || `${m.title} ${m.summary}`.toLowerCase().includes(words)),
   );
   const categories = [...new Set(items?.map((m) => m.category).filter(Boolean) as string[])];
-  const decades = [...new Set(items?.flatMap((m) => (m.year ? [Math.floor(m.year / 10) * 10] : [])))].sort();
 
   return (
     <div className="space-y-4">
@@ -177,16 +180,18 @@ export function Memories({ profile }: { profile: Profile }) {
             <input className="field !pl-11" type="search" aria-label="Search memories" placeholder="Search memories…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </label>
         </div>
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className={`grid gap-2 ${decades.length ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
           <select className="field" aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
             <option value="">All categories</option>
             {categories.map((c) => <option key={c} value={c}>{pretty(c)}</option>)}
           </select>
-          <select className="field" aria-label="Time period" value={decade} onChange={(e) => setDecade(e.target.value)}>
-            <option value="">Any time</option>
-            {decades.map((d) => <option key={d} value={d}>{d}s</option>)}
-            <option value="none">Date not recorded</option>
-          </select>
+          {decades.length > 0 && (
+            <select className="field" aria-label="Time period" value={period} onChange={(e) => setDecade(e.target.value)}>
+              <option value="">Any time</option>
+              {decades.map((d) => <option key={d} value={d}>{d}s</option>)}
+              {undated && <option value="none">Date not recorded</option>}
+            </select>
+          )}
           <select className="field" aria-label="Verification status" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">Any status</option>
             {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -25,7 +26,7 @@ from services.interview import _canonical_language
 from services.small_talk import small_talk_reply
 from services.stories import approved_stories, stories_block
 from services.retrieval import RetrievalCandidate, RetrievalService, _memory_details
-from services.sarvam_llm import SarvamLLMService, parse_json_object
+from services.sarvam_llm import SarvamLLMService
 from services.storage import StorageService
 from services.voice_cloning import VoiceCloningService
 
@@ -86,6 +87,28 @@ _ASKS_IF_REAL = re.compile(
     re.IGNORECASE,
 )
 _SAYS_AI = re.compile(r"\bA\.?I\b|एआई|[Aa]rtificial [Ii]ntelligence|[Rr]ecorded memor|रिकॉर्ड (की|किए)\S*.{0,20}याद")
+
+
+# Where the model's own wrapping starts: chat-template markers, tool-call tags, code fences or the JSON itself.
+_MODEL_MARKUP = re.compile(r'<\|[^>]*\|>|</?(?:arg_value|arg_key|tool_call|think)>|```|\{\s*"answer"')
+
+
+def _companion_payload(raw: str) -> dict:
+    """The reply inside whatever the model sent back. Its markup is never shown or spoken."""
+    decoder = json.JSONDecoder()
+    for brace in re.finditer(r"\{", raw):
+        try:
+            found, _ = decoder.raw_decode(raw, brace.start())
+        except ValueError:
+            continue
+        if isinstance(found, dict) and str(found.get("answer") or "").strip():
+            return {**found, "answer": _MODEL_MARKUP.split(str(found["answer"]))[0].strip()}
+    # No complete JSON: the plain words before any markup, or the text of a reply that was cut off.
+    words = _MODEL_MARKUP.split(raw)[0].strip()
+    if not words:
+        cut = re.search(r'"answer"\s*:\s*"((?:[^"\\]|\\.)*)', raw)
+        words = cut.group(1).replace('\\"', '"').replace("\\n", " ").strip() if cut else ""
+    return {"answer": "" if words.startswith("{") else words}
 
 
 def _without_unasked_ai_talk(answer: str, message: str) -> str:
@@ -489,12 +512,8 @@ class GroundedChatService:
             temperature=0.4,
             max_tokens=400,
         )
-        try:
-            parsed = parse_json_object(result.content)
-        except ValueError:
-            # Chatty replies sometimes skip the JSON wrapper; the words are still usable.
-            parsed = {"answer": result.content}
-        answer = str(parsed.get("answer") or "").strip()
+        parsed = _companion_payload(result.content)
+        answer = parsed["answer"]
         if not answer:
             raise UpstreamProviderError(code="LLM_EMPTY_REPLY", message="The companion had no reply. Please try again.")
         answer = _without_unasked_ai_talk(answer, message)

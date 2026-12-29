@@ -123,7 +123,8 @@ export default function Home() {
         {/* One resting point per scene; three of them are the header's jump targets. */}
         {[undefined, "story", "voice", undefined, "legacy", undefined].map((id, i) => <span key={i} id={id} className="absolute h-px w-px snap-start snap-always" style={{ top: `${i * 100}svh` }} />)}
 
-        <div className="sticky top-0 h-svh overflow-hidden">
+        {/* Tall enough for the screen with the address bar hidden, so no white shows below on phones. */}
+        <div className="sticky top-0 h-lvh overflow-hidden">
           <div aria-hidden className="absolute inset-0">
             <StillSunsetMeadow horizon={68} timeRef={hour} cloudSpeed={0} />
             <motion.div style={{ opacity: wash }} className="pointer-events-none absolute inset-x-0 top-0 h-3/5 bg-linear-to-b from-white/80 via-white/40 to-transparent" />
@@ -173,7 +174,7 @@ export default function Home() {
           </Scene>
           <motion.div style={{ opacity: dark }} className="pointer-events-none absolute inset-0 text-white">
             <span className={`absolute -translate-x-1/2 whitespace-nowrap text-2xl italic [text-shadow:0_2px_10px_rgb(20_8_30/0.9)] ${display.className}`} style={{ left: `${NODES[3][0] * 100}%`, top: `${NODES[3][1] * 100 - 5}%` }}>The first bicycle, 1972</span>
-            <div className="absolute inset-x-0 top-[72%] px-6 text-center [text-shadow:0_2px_12px_rgb(20_8_30/0.9)]">
+            <div className="absolute inset-x-0 top-[72svh] px-6 text-center [text-shadow:0_2px_12px_rgb(20_8_30/0.9)]">
               <p className={`text-2xl italic text-white/75 sm:text-3xl ${display.className}`}>&ldquo;Nana, do you still remember that bicycle?&rdquo;</p>
               <p lang="hi" className="mt-3 text-xl sm:text-2xl">&ldquo;बेटा, घंटी बजा-बजाकर पूरा मोहल्ला जगा दिया था…&rdquo;</p>
               <p className="mt-2 text-sm text-white/70">In his voice, from the 1972 memory</p>
